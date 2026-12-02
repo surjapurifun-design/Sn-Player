@@ -77,6 +77,23 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
   const hlsRef = useRef<Hls | null>(null);
   const controlsTimerRef = useRef<number | null>(null);
   const retriedWithoutCorsRef = useRef(false);
+  const singleTapTimerRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'center' | 'right' }>({
+    time: 0,
+    side: 'center',
+  });
+  const seekFeedbackTimerRef = useRef<number | null>(null);
+  const swipeStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startTime: number;
+    width: number;
+    active: boolean;
+    cancelled: boolean;
+    lastTargetTime: number;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -88,6 +105,16 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [isMiniPopup, setIsMiniPopup] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [seekRipple, setSeekRipple] = useState<{
+    side: 'left' | 'right';
+    seconds: number;
+    pulseKey: number;
+  } | null>(null);
+  const [slideSeekPreview, setSlideSeekPreview] = useState<{
+    targetTime: number;
+    deltaSeconds: number;
+    duration: number;
+  } | null>(null);
 
   const { ensureAudioEngine, getAnalyser } = useAudioEngine(videoRef, settings.audio);
 
@@ -290,14 +317,191 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
     (delta: number) => {
       const media = videoRef.current;
       if (!media) return;
-      const target = Math.max(0, Math.min(media.duration || 0, media.currentTime + delta));
+      const maxTime = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : Infinity;
+      const target = Math.max(0, Math.min(maxTime, media.currentTime + delta));
       media.currentTime = target;
       setCurrentTime(target);
-      onShowHud(delta > 0 ? `+${delta}s` : `${delta}s`);
+
+      const side: 'left' | 'right' = delta < 0 ? 'left' : 'right';
+      const step = Math.abs(delta);
+      setSeekRipple((prev) => ({
+        side,
+        seconds: prev && prev.side === side ? prev.seconds + step : step,
+        pulseKey: (prev?.pulseKey ?? 0) + 1,
+      }));
+
+      if (seekFeedbackTimerRef.current) {
+        window.clearTimeout(seekFeedbackTimerRef.current);
+      }
+      seekFeedbackTimerRef.current = window.setTimeout(() => {
+        setSeekRipple(null);
+      }, 750);
+
       scheduleHideControls();
     },
-    [onShowHud, scheduleHideControls]
+    [scheduleHideControls]
   );
+
+  // Horizontal Slide-to-Seek: Slide Right = Forward, Slide Left = Backward
+  const handleStagePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (isLocked || isMiniPopup) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const media = videoRef.current;
+      if (!media) return;
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      swipeStateRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startTime: media.currentTime || 0,
+        width: Math.max(200, rect.width),
+        active: false,
+        cancelled: false,
+        lastTargetTime: media.currentTime || 0,
+      };
+    },
+    [isLocked, isMiniPopup]
+  );
+
+  const handleStagePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const state = swipeStateRef.current;
+      if (!state || state.cancelled || state.pointerId !== e.pointerId) return;
+      const media = videoRef.current;
+      if (!media) return;
+
+      const dx = e.clientX - state.startX;
+      const dy = e.clientY - state.startY;
+
+      if (!state.active) {
+        if (Math.abs(dy) > 22 && Math.abs(dy) > Math.abs(dx)) {
+          state.cancelled = true;
+          return;
+        }
+        if (Math.abs(dx) < 16) return;
+        state.active = true;
+        suppressNextClickRef.current = true;
+        if (singleTapTimerRef.current) {
+          window.clearTimeout(singleTapTimerRef.current);
+          singleTapTimerRef.current = null;
+        }
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore pointer capture errors on unsupported targets
+        }
+      }
+
+      const mediaDuration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 0;
+      // Full-width drag scrubs smoothly (~90s on long videos, or full duration on shorter clips)
+      const fullSwipeSeconds = mediaDuration > 0 ? Math.min(120, Math.max(30, mediaDuration * 0.45)) : 90;
+      const rawDelta = (dx / state.width) * fullSwipeSeconds;
+      const targetTime =
+        mediaDuration > 0
+          ? Math.max(0, Math.min(mediaDuration, state.startTime + rawDelta))
+          : Math.max(0, state.startTime + rawDelta);
+
+      const appliedDelta = Math.round(targetTime - state.startTime);
+      state.lastTargetTime = targetTime;
+
+      media.currentTime = targetTime;
+      setCurrentTime(targetTime);
+      setSlideSeekPreview({
+        targetTime,
+        deltaSeconds: appliedDelta,
+        duration: mediaDuration,
+      });
+    },
+    []
+  );
+
+  const handleStagePointerEnd = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const state = swipeStateRef.current;
+      if (!state || state.pointerId !== e.pointerId) return;
+
+      if (state.active) {
+        const media = videoRef.current;
+        if (media) {
+          media.currentTime = state.lastTargetTime;
+          setCurrentTime(state.lastTargetTime);
+        }
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // Ignore release errors
+        }
+        scheduleHideControls();
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 60);
+      }
+
+      swipeStateRef.current = null;
+      setSlideSeekPreview(null);
+    },
+    [scheduleHideControls]
+  );
+
+  // YouTube-style tap handler: double-tap left (-10s), double-tap right (+10s), rapid follow-up taps stack +10s/-10s
+  const handleStageTap = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
+      if (isLocked || isMiniPopup) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const side: 'left' | 'center' | 'right' =
+        relX < 0.35 ? 'left' : relX > 0.65 ? 'right' : 'center';
+
+      const now = Date.now();
+      const isDoubleTap =
+        side !== 'center' &&
+        lastTapRef.current.side === side &&
+        now - lastTapRef.current.time < 340;
+      const isStackingTap =
+        side !== 'center' && seekRipple !== null && seekRipple.side === side;
+
+      lastTapRef.current = { time: now, side };
+
+      if (isDoubleTap || isStackingTap) {
+        if (singleTapTimerRef.current) {
+          window.clearTimeout(singleTapTimerRef.current);
+          singleTapTimerRef.current = null;
+        }
+        seekBy(side === 'left' ? -10 : 10);
+        return;
+      }
+
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+      }
+
+      if (side === 'center') {
+        togglePlay();
+      } else {
+        singleTapTimerRef.current = window.setTimeout(() => {
+          togglePlay();
+          singleTapTimerRef.current = null;
+        }, 250);
+      }
+    },
+    [isLocked, isMiniPopup, seekRipple, seekBy, togglePlay]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
+      if (seekFeedbackTimerRef.current) window.clearTimeout(seekFeedbackTimerRef.current);
+      if (controlsTimerRef.current) window.clearTimeout(controlsTimerRef.current);
+    };
+  }, []);
 
   const toggleMute = useCallback(() => {
     const media = videoRef.current;
@@ -367,7 +571,7 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
     }
   }, [settings.video, track.type, onShowHud]);
 
-  // Keyboard shortcuts
+  // YouTube-style Keyboard shortcuts (Space/K = Play/Pause, J/Left = -10s, L/Right = +10s, M = Mute, F = Fullscreen)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -377,18 +581,19 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
       ) {
         return;
       }
-      if (e.code === 'Space') {
+      const key = e.key.toLowerCase();
+      if (e.code === 'Space' || key === 'k') {
         e.preventDefault();
         togglePlay();
-      } else if (e.code === 'ArrowRight') {
+      } else if (e.code === 'ArrowRight' || key === 'l') {
         e.preventDefault();
         seekBy(10);
-      } else if (e.code === 'ArrowLeft') {
+      } else if (e.code === 'ArrowLeft' || key === 'j') {
         e.preventDefault();
         seekBy(-10);
-      } else if (e.key.toLowerCase() === 'm') {
+      } else if (key === 'm') {
         toggleMute();
-      } else if (e.key.toLowerCase() === 'f') {
+      } else if (key === 'f') {
         toggleFullscreen();
       }
     };
@@ -473,12 +678,14 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
         {/* Primary HTML5 Multi-Format Media Element */}
         <video
           ref={videoRef}
-          className={`w-full h-full ${aspectClass} transition-[filter] duration-150`}
+          className={`w-full h-full ${aspectClass} touch-pan-y transition-[filter] duration-150`}
           style={{ filter: cssFilter }}
           playsInline
-          onClick={() => {
-            if (!isLocked) togglePlay();
-          }}
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerEnd}
+          onPointerCancel={handleStagePointerEnd}
+          onClick={handleStageTap}
           onPlay={() => {
             setIsPlaying(true);
             setMediaError(null);
@@ -524,10 +731,12 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
         {/* Audio Visualizer Surface (Audio Files or Background Audio Mode) */}
         {showVisualizer && (
           <div
-            onClick={() => {
-              if (!isLocked) togglePlay();
-            }}
-            className="absolute inset-0 bg-gradient-to-br from-[#080d18] via-[#0b1324] to-[#0a1d32] flex flex-col items-center justify-center p-6 text-center cursor-pointer"
+            onPointerDown={handleStagePointerDown}
+            onPointerMove={handleStagePointerMove}
+            onPointerUp={handleStagePointerEnd}
+            onPointerCancel={handleStagePointerEnd}
+            onClick={handleStageTap}
+            className="absolute inset-0 touch-pan-y bg-gradient-to-br from-[#080d18] via-[#0b1324] to-[#0a1d32] flex flex-col items-center justify-center p-6 text-center cursor-pointer"
           >
             <img
               src={APP_LOGO_URL}
@@ -583,26 +792,139 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
           </div>
         )}
 
+        {/* Horizontal Slide-to-Seek Live Scrub Overlay */}
+        {slideSeekPreview && (
+          <div
+            aria-live="polite"
+            className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 min-w-[190px] px-5 py-3.5 rounded-2xl bg-slate-950/90 backdrop-blur-md border border-sky-400/40 text-white shadow-2xl flex flex-col items-center gap-1.5"
+          >
+            <div className="flex items-center gap-2 text-sm sm:text-base font-semibold font-mono-num">
+              <span className="text-sky-400">
+                {slideSeekPreview.deltaSeconds >= 0 ? '▶▶' : '◀◀'}
+              </span>
+              <span>
+                {slideSeekPreview.deltaSeconds >= 0
+                  ? `+${slideSeekPreview.deltaSeconds}s`
+                  : `${slideSeekPreview.deltaSeconds}s`}
+              </span>
+            </div>
+            <div className="text-xs font-mono-num text-slate-300">
+              {formatTime(slideSeekPreview.targetTime)}
+              {slideSeekPreview.duration > 0
+                ? ` / ${formatTime(slideSeekPreview.duration)}`
+                : ''}
+            </div>
+            {slideSeekPreview.duration > 0 && (
+              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden mt-1">
+                <div
+                  className="h-full bg-sky-400 rounded-full"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.max(0, (slideSeekPreview.targetTime / slideSeekPreview.duration) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Center HUD Feedback Toast */}
         <div
           aria-live="polite"
           className={`pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-4 py-2.5 rounded-xl bg-slate-950/85 backdrop-blur-md border border-slate-700/80 text-white text-xs sm:text-sm font-medium shadow-xl transition-opacity duration-150 ${
-            hudMessage ? 'opacity-100' : 'opacity-0'
+            hudMessage && !slideSeekPreview ? 'opacity-100' : 'opacity-0'
           }`}
         >
           {hudMessage ?? ''}
         </div>
 
-        {/* Center Big Play Affordance when Paused */}
-        {!isPlaying && !isLocked && !isMiniPopup && !showVisualizer && (
-          <button
-            type="button"
-            onClick={togglePlay}
-            aria-label="Play media"
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-16 h-16 rounded-full bg-sky-500/95 hover:bg-sky-400 text-slate-950 flex items-center justify-center shadow-2xl transition-transform duration-150 active:scale-95"
+        {/* YouTube-Style Double-Tap 10s Backward / Forward Ripple Overlay */}
+        {seekRipple && (
+          <div
+            key={seekRipple.pulseKey}
+            aria-live="polite"
+            className={`pointer-events-none absolute inset-y-0 z-25 w-[42%] sm:w-[38%] flex flex-col items-center justify-center bg-white/15 backdrop-blur-[1px] text-white transition-opacity duration-150 ${
+              seekRipple.side === 'left'
+                ? 'left-0 rounded-r-full'
+                : 'right-0 rounded-l-full'
+            }`}
           >
-            <Play className="w-7 h-7 fill-current ml-0.5" />
-          </button>
+            <div className="flex items-center gap-0.5 mb-1.5">
+              {seekRipple.side === 'left' ? (
+                <>
+                  <span className="yt-chevron-3 text-lg sm:text-xl leading-none font-bold">◀</span>
+                  <span className="yt-chevron-2 text-lg sm:text-xl leading-none font-bold">◀</span>
+                  <span className="yt-chevron-1 text-lg sm:text-xl leading-none font-bold">◀</span>
+                </>
+              ) : (
+                <>
+                  <span className="yt-chevron-1 text-lg sm:text-xl leading-none font-bold">▶</span>
+                  <span className="yt-chevron-2 text-lg sm:text-xl leading-none font-bold">▶</span>
+                  <span className="yt-chevron-3 text-lg sm:text-xl leading-none font-bold">▶</span>
+                </>
+              )}
+            </div>
+            <span className="text-xs sm:text-sm font-semibold font-mono-num tracking-tight">
+              {seekRipple.side === 'left' ? `-${seekRipple.seconds}` : `+${seekRipple.seconds}`} seconds
+            </span>
+          </div>
+        )}
+
+        {/* YouTube-Style Center Controls (-10s · Play/Pause · +10s) */}
+        {!isLocked && !isMiniPopup && !showVisualizer && (
+          <div
+            className={`pointer-events-none absolute inset-0 z-15 flex items-center justify-center gap-7 sm:gap-12 transition-opacity duration-200 ${
+              controlsVisible || !isPlaying ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                seekBy(-10);
+              }}
+              aria-label="Backward 10 seconds"
+              className="pointer-events-auto w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white flex flex-col items-center justify-center backdrop-blur-sm transition-transform duration-150 active:scale-90"
+            >
+              <RotateCcw className="w-4 h-4 sm:w-5 sm:h-5" />
+              <span className="text-[10px] font-mono-num font-semibold leading-none mt-0.5">
+                10
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePlay();
+              }}
+              aria-label={isPlaying ? 'Pause media' : 'Play media'}
+              className="pointer-events-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-sky-500/95 hover:bg-sky-400 text-slate-950 flex items-center justify-center shadow-2xl transition-transform duration-150 active:scale-95"
+            >
+              {isPlaying ? (
+                <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
+              ) : (
+                <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-current ml-0.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                seekBy(10);
+              }}
+              aria-label="Forward 10 seconds"
+              className="pointer-events-auto w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white flex flex-col items-center justify-center backdrop-blur-sm transition-transform duration-150 active:scale-90"
+            >
+              <RotateCw className="w-4 h-4 sm:w-5 sm:h-5" />
+              <span className="text-[10px] font-mono-num font-semibold leading-none mt-0.5">
+                10
+              </span>
+            </button>
+          </div>
         )}
 
         {/* Screen Lock Overlay */}
@@ -725,10 +1047,12 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
                   <button
                     type="button"
                     onClick={() => seekBy(-10)}
-                    aria-label="Rewind 10 seconds"
-                    className="min-w-[38px] min-h-[38px] rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition-colors"
+                    aria-label="Backward 10 seconds"
+                    title="Backward 10s (J / Left Arrow)"
+                    className="min-w-[40px] min-h-[38px] px-1.5 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center gap-0.5 transition-colors"
                   >
-                    <RotateCcw className="w-4 h-4" />
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="text-[11px] font-mono-num font-semibold">10</span>
                   </button>
                 )}
                 <button
@@ -748,9 +1072,11 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
                     type="button"
                     onClick={() => seekBy(10)}
                     aria-label="Forward 10 seconds"
-                    className="min-w-[38px] min-h-[38px] rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition-colors"
+                    title="Forward 10s (L / Right Arrow)"
+                    className="min-w-[40px] min-h-[38px] px-1.5 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center gap-0.5 transition-colors"
                   >
-                    <RotateCw className="w-4 h-4" />
+                    <span className="text-[11px] font-mono-num font-semibold">10</span>
+                    <RotateCw className="w-3.5 h-3.5" />
                   </button>
                 )}
                 <button

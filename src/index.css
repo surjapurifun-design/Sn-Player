@@ -80,3 +80,30 @@ input[type="range"].sn-eq-vertical {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.4);
 }
+
+@keyframes yt-seek-chevron {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+.yt-chevron-1 {
+  animation: yt-seek-chevron 0.65s ease-in-out infinite;
+  animation-delay: 0ms;
+}
+
+.yt-chevron-2 {
+  animation: yt-seek-chevron 0.65s ease-in-out infinite;
+  animation-delay: 140ms;
+}
+
+.yt-chevron-3 {
+  animation: yt-seek-chevron 0.65s ease-in-out infinite;
+  animation-delay: 280ms;
+}
+
