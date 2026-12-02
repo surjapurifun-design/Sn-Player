@@ -1,0 +1,6 @@
+{
+  "name": "SN Player",
+  "description": "Clean cinema-first video and audio media player with dedicated display color and equalizer settings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

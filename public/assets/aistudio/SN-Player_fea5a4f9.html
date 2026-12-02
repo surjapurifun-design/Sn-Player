@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="hi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SN Player - Pro Media & Audio Suite</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background-color: #090d16;
+      color: #f8fafc;
+      overflow-x: hidden;
+    }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #1e293b;
+      height: 6px;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #38bdf8;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+    }
+    .eq-slider {
+      writing-mode: bt-lr;
+      -webkit-appearance: slider-vertical;
+      width: 8px;
+      height: 110px;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(56, 189, 248, 0.14);
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-sky-500 selection:text-white">
+
+  <!-- Hidden SVG Filter for Highlights & Sharpness -->
+  <svg class="hidden">
+    <defs>
+      <filter id="sn-video-fx">
+        <feComponentTransfer id="fe-gamma">
+          <feFuncR type="gamma" amplitude="1" exponent="1" offset="0"/>
+          <feFuncG type="gamma" amplitude="1" exponent="1" offset="0"/>
+          <feFuncB type="gamma" amplitude="1" exponent="1" offset="0"/>
+        </feComponentTransfer>
+        <feConvolveMatrix id="fe-sharpen" order="3" preserveAlpha="true" kernelMatrix="0 0 0 0 1 0 0 0 0"/>
+      </filter>
+    </defs>
+  </svg>
+
+  <!-- Top Navbar -->
+  <header class="sticky top-0 z-40 glass-panel border-b border-slate-800/80 px-4 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-lg shadow-sky-500/25">
+        <i class="fa-solid fa-play text-white text-lg ml-0.5"></i>
+      </div>
+      <div>
+        <h1 class="text-lg font-extrabold tracking-tight flex items-center gap-2">
+          SN <span class="text-sky-400">Player</span>
+          <span class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30">Pro HW+</span>
+        </h1>
+        <p class="text-[11px] text-slate-400">All-Format Video & Audio Suite</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 sm:gap-3">
+      <label class="cursor-pointer bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl flex items-center gap-2 transition shadow-md shadow-sky-500/20">
+        <i class="fa-solid fa-folder-plus"></i>
+        <span>Add Media</span>
+        <input type="file" id="fileInput" multiple accept="video/*,audio/*,.mkv,.avi,.flv,.mov,.wmv,.flac,.aac,.ogg,.m4a" class="hidden" />
+      </label>
+      <button id="bgModeTopBtn" title="Background Audio Mode" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold flex items-center gap-2 border border-slate-700 transition">
+        <i class="fa-solid fa-headphones text-sky-400"></i>
+        <span class="hidden md:inline">Background Play</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+    <!-- Left & Center: Video Stage + Controls -->
+    <section class="lg:col-span-8 flex flex-col gap-4">
+
+      <!-- Player Viewport Container -->
+      <div id="playerStage" class="relative w-full aspect-video bg-black rounded-2xl overflow-hidden border border-slate-800 shadow-2xl group select-none">
+
+        <!-- HTML5 Video Element -->
+        <video id="mediaElement" class="w-full h-full object-contain transition-all duration-150" playsinline crossorigin="anonymous"></video>
+
+        <!-- Audio Visualizer Overlay (Shown for Audio Files or Background Play Mode) -->
+        <div id="audioVisualizerOverlay" class="hidden absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900 to-sky-950 flex flex-col items-center justify-center p-6 text-center">
+          <div id="albumArtPulse" class="w-24 h-24 sm:w-32 sm:h-32 rounded-full bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center shadow-2xl shadow-sky-500/30 mb-4">
+            <i class="fa-solid fa-music text-4xl sm:text-5xl text-white"></i>
+          </div>
+          <h2 id="audioTrackTitle" class="text-lg sm:text-2xl font-bold text-white max-w-md truncate">No Track Playing</h2>
+          <p id="bgStatusBadge" class="text-xs text-sky-400 mt-1 font-medium tracking-wide uppercase">Background Audio Engine Active</p>
+          <canvas id="visualizerCanvas" width="600" height="120" class="w-full max-w-lg h-24 mt-5 rounded-xl"></canvas>
+          <button id="exitBgModeBtn" class="hidden mt-4 px-4 py-1.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 text-xs font-semibold hover:bg-sky-500/30 transition">
+            <i class="fa-solid fa-video mr-1.5"></i> Return to Video View
+          </button>
+        </div>
+
+        <!-- Gesture & Quick HUD Feedback -->
+        <div id="hudToast" class="pointer-events-none opacity-0 transition-opacity duration-200 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-slate-950/85 border border-sky-500/40 px-5 py-3 rounded-2xl flex items-center gap-3 text-white font-bold shadow-xl">
+          <i id="hudIcon" class="fa-solid fa-sun text-sky-400 text-xl"></i>
+          <span id="hudText">Brightness: 100%</span>
+        </div>
+
+        <!-- Top Floating Bar inside Player -->
+        <div class="absolute top-0 inset-x-0 p-3 sm:p-4 bg-gradient-to-b from-black/85 via-black/40 to-transparent flex items-center justify-between opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-300">
+          <div class="flex items-center gap-2.5 truncate pr-4">
+            <span class="px-2 py-0.5 rounded bg-sky-500 text-slate-950 text-[10px] font-extrabold uppercase">HW+</span>
+            <h3 id="nowPlayingTitle" class="text-xs sm:text-sm font-semibold text-white truncate">Big Buck Bunny (Demo HD)</h3>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="snapshotBtn" title="Take HD Screenshot" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-sky-500 hover:text-slate-950 text-white flex items-center justify-center transition">
+              <i class="fa-solid fa-camera text-xs"></i>
+            </button>
+            <button id="aspectBtn" title="Change Aspect Ratio" class="px-2.5 h-8 rounded-lg bg-white/10 hover:bg-sky-500 hover:text-slate-950 text-white text-xs font-bold transition">
+              Fit
+            </button>
+            <button id="pipBtn" title="Pop-up Floating Window (PiP)" class="px-2.5 h-8 rounded-lg bg-sky-500/20 border border-sky-400/50 hover:bg-sky-500 hover:text-slate-950 text-sky-300 text-xs font-bold flex items-center gap-1.5 transition">
+              <i class="fa-solid fa-up-right-from-square"></i>
+              <span class="hidden sm:inline">Pop-up</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bottom Player Controls Overlay -->
+        <div class="absolute bottom-0 inset-x-0 p-3 sm:p-4 bg-gradient-to-t from-black/95 via-black/70 to-transparent flex flex-col gap-2.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-300">
+          <!-- Timeline Scrubber -->
+          <div class="flex items-center gap-3">
+            <span id="currentTimeEl" class="text-[11px] font-mono text-slate-300 w-11 text-right">00:00</span>
+            <input type="range" id="seekBar" min="0" max="100" value="0" step="0.1" class="flex-1 accent-sky-400 cursor-pointer" />
+            <span id="durationEl" class="text-[11px] font-mono text-slate-400 w-11">00:00</span>
+          </div>
+
+          <!-- Transport Buttons -->
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2 sm:gap-3">
+              <button id="prevBtn" title="Previous Track" class="w-8 h-8 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition">
+                <i class="fa-solid fa-backward-step"></i>
+              </button>
+              <button id="rewindBtn" title="-10 Seconds" class="w-8 h-8 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition text-xs font-bold">
+                -10s
+              </button>
+              <button id="playPauseBtn" class="w-10 h-10 rounded-full bg-sky-500 hover:bg-sky-400 text-slate-950 flex items-center justify-center shadow-lg shadow-sky-500/30 transition">
+                <i id="playPauseIcon" class="fa-solid fa-play ml-0.5"></i>
+              </button>
+              <button id="forwardBtn" title="+10 Seconds" class="w-8 h-8 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition text-xs font-bold">
+                +10s
+              </button>
+              <button id="nextBtn" title="Next Track" class="w-8 h-8 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition">
+                <i class="fa-solid fa-forward-step"></i>
+              </button>
+            </div>
+
+            <!-- Right Side Controls -->
+            <div class="flex items-center gap-2 sm:gap-3">
+              <button id="muteBtn" class="w-8 h-8 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition">
+                <i id="muteIcon" class="fa-solid fa-volume-high"></i>
+              </button>
+              <button id="speedBtn" title="Playback Speed" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-sky-300">
+                1.0x
+              </button>
+              <button id="lockScreenBtn" title="Lock Controls" class="w-8 h-8 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition">
+                <i class="fa-solid fa-lock-open text-xs"></i>
+              </button>
+              <button id="fullscreenBtn" title="Fullscreen" class="w-8 h-8 rounded-lg hover:bg-white/15 text-slate-200 flex items-center justify-center transition">
+                <i class="fa-solid fa-expand"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Screen Lock Overlay -->
+        <div id="lockOverlay" class="hidden absolute inset-0 bg-black/20 z-30 flex items-start justify-start p-4">
+          <button id="unlockBtn" class="px-4 py-2 rounded-xl bg-sky-500 text-slate-950 font-bold text-xs shadow-lg flex items-center gap-2">
+            <i class="fa-solid fa-lock"></i> Tap to Unlock
+          </button>
+        </div>
+      </div>
+
+      <!-- Studio Control Tabs (Video Color Studio & Audio Equalizer) -->
+      <div class="glass-panel rounded-2xl p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3 mb-4">
+          <div class="flex items-center gap-2">
+            <button data-tab="videoFxTab" class="studio-tab active px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-sky-500 text-slate-950 transition flex items-center gap-2">
+              <i class="fa-solid fa-sliders"></i> Video Color & Display
+            </button>
+            <button data-tab="audioEqTab" class="studio-tab px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-800/80 text-slate-300 hover:bg-slate-800 transition flex items-center gap-2">
+              <i class="fa-solid fa-wave-square"></i> Sound & Equalizer
+            </button>
+          </div>
+          <button id="resetAllFxBtn" class="text-xs text-slate-400 hover:text-sky-400 font-semibold flex items-center gap-1.5 transition">
+            <i class="fa-solid fa-rotate-left"></i> Reset Defaults
+          </button>
+        </div>
+
+        <!-- TAB 1: Video Color, Brightness, Contrast, Highlights -->
+        <div id="videoFxTab" class="space-y-4">
+          <!-- Quick Color Presets -->
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs text-slate-400 font-semibold mr-1">Presets:</span>
+            <button data-preset="normal" class="color-preset px-3 py-1 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40">Normal</button>
+            <button data-preset="cinema" class="color-preset px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700">Cinema HDR</button>
+            <button data-preset="vivid" class="color-preset px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700">Vivid Pop</button>
+            <button data-preset="night" class="color-preset px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700">Night Eye-Care</button>
+          </div>
+
+          <!-- Sliders Grid -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-1">
+            <!-- Brightness -->
+            <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80">
+              <div class="flex justify-between text-xs font-semibold mb-2">
+                <span class="text-slate-300"><i class="fa-solid fa-sun text-amber-400 mr-1.5"></i>Brightness</span>
+                <span id="valBrightness" class="text-sky-400 font-mono">100%</span>
+              </div>
+              <input type="range" id="ctrlBrightness" min="30" max="200" value="100" class="w-full" />
+            </div>
+
+            <!-- Contrast -->
+            <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80">
+              <div class="flex justify-between text-xs font-semibold mb-2">
+                <span class="text-slate-300"><i class="fa-solid fa-circle-half-stroke text-sky-400 mr-1.5"></i>Contrast</span>
+                <span id="valContrast" class="text-sky-400 font-mono">100%</span>
+              </div>
+              <input type="range" id="ctrlContrast" min="40" max="200" value="100" class="w-full" />
+            </div>
+
+            <!-- Color / Saturation -->
+            <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80">
+              <div class="flex justify-between text-xs font-semibold mb-2">
+                <span class="text-slate-300"><i class="fa-solid fa-droplet text-pink-400 mr-1.5"></i>Color (Saturation)</span>
+                <span id="valSaturation" class="text-sky-400 font-mono">100%</span>
+              </div>
+              <input type="range" id="ctrlSaturation" min="0" max="220" value="100" class="w-full" />
+            </div>
+
+            <!-- Highlights / Gamma -->
+            <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80">
+              <div class="flex justify-between text-xs font-semibold mb-2">
+                <span class="text-slate-300"><i class="fa-solid fa-wand-magic-sparkles text-yellow-300 mr-1.5"></i>Highlights / Gamma</span>
+                <span id="valHighlight" class="text-sky-400 font-mono">100%</span>
+              </div>
+              <input type="range" id="ctrlHighlight" min="50" max="170" value="100" class="w-full" />
+            </div>
+
+            <!-- Hue / Color Tone -->
+            <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80">
+              <div class="flex justify-between text-xs font-semibold mb-2">
+                <span class="text-slate-300"><i class="fa-solid fa-palette text-emerald-400 mr-1.5"></i>Hue / Tone</span>
+                <span id="valHue" class="text-sky-400 font-mono">0°</span>
+              </div>
+              <input type="range" id="ctrlHue" min="-180" max="180" value="0" class="w-full" />
+            </div>
+
+            <!-- Sharpness -->
+            <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80">
+              <div class="flex justify-between text-xs font-semibold mb-2">
+                <span class="text-slate-300"><i class="fa-solid fa-gem text-purple-400 mr-1.5"></i>Sharpness</span>
+                <span id="valSharpness" class="text-sky-400 font-mono">0%</span>
+              </div>
+              <input type="range" id="ctrlSharpness" min="0" max="100" value="0" class="w-full" />
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Sound Manager & 5-Band Equalizer -->
+        <div id="audioEqTab" class="hidden space-y-5">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- 200% Volume Booster (MX Player Signature Feature) -->
+            <div class="bg-slate-900/90 p-3.5 rounded-xl border border-sky-500/30">
+              <div class="flex justify-between items-center text-xs font-bold mb-2">
+                <span class="text-sky-300"><i class="fa-solid fa-volume-high mr-1.5"></i>SW Audio Boost (Up to 200%)</span>
+                <span id="valBoost" class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-mono">100%</span>
+              </div>
+              <input type="range" id="ctrlBoost" min="0" max="200" value="100" class="w-full" />
+            </div>
+
+            <!-- Bass Boost -->
+            <div class="bg-slate-900/90 p-3.5 rounded-xl border border-slate-800">
+              <div class="flex justify-between items-center text-xs font-bold mb-2">
+                <span class="text-slate-200"><i class="fa-solid fa-drum text-indigo-400 mr-1.5"></i>Sub-Bass Boost</span>
+                <span id="valBass" class="text-sky-400 font-mono">0 dB</span>
+              </div>
+              <input type="range" id="ctrlBass" min="0" max="15" value="0" step="1" class="w-full" />
+            </div>
+          </div>
+
+          <!-- 5-Band Equalizer -->
+          <div class="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <span class="text-xs font-bold text-slate-300 uppercase tracking-wider">5-Band Graphic Equalizer</span>
+              <div class="flex flex-wrap gap-1.5">
+                <button data-eq="flat" class="eq-preset px-2.5 py-1 rounded text-[11px] font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40">Flat</button>
+                <button data-eq="bass" class="eq-preset px-2.5 py-1 rounded text-[11px] font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700">Mega Bass</button>
+                <button data-eq="vocal" class="eq-preset px-2.5 py-1 rounded text-[11px] font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700">Clear Voice</button>
+                <button data-eq="rock" class="eq-preset px-2.5 py-1 rounded text-[11px] font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700">Cinema / Rock</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-5 gap-2 text-center pt-2">
+              <div class="flex flex-col items-center gap-2">
+                <span id="eqVal0" class="text-[11px] font-mono text-sky-400">0dB</span>
+                <input type="range" data-band="0" min="-12" max="12" value="0" class="eq-band eq-slider" />
+                <span class="text-[11px] text-slate-400 font-semibold">60Hz</span>
+              </div>
+              <div class="flex flex-col items-center gap-2">
+                <span id="eqVal1" class="text-[11px] font-mono text-sky-400">0dB</span>
+                <input type="range" data-band="1" min="-12" max="12" value="0" class="eq-band eq-slider" />
+                <span class="text-[11px] text-slate-400 font-semibold">230Hz</span>
+              </div>
+              <div class="flex flex-col items-center gap-2">
+                <span id="eqVal2" class="text-[11px] font-mono text-sky-400">0dB</span>
+                <input type="range" data-band="2" min="-12" max="12" value="0" class="eq-band eq-slider" />
+                <span class="text-[11px] text-slate-400 font-semibold">910Hz</span>
+              </div>
+              <div class="flex flex-col items-center gap-2">
+                <span id="eqVal3" class="text-[11px] font-mono text-sky-400">0dB</span>
+                <input type="range" data-band="3" min="-12" max="12" value="0" class="eq-band eq-slider" />
+                <span class="text-[11px] text-slate-400 font-semibold">3.6kHz</span>
+              </div>
+              <div class="flex flex-col items-center gap-2">
+                <span id="eqVal4" class="text-[11px] font-mono text-sky-400">0dB</span>
+                <input type="range" data-band="4" min="-12" max="12" value="0" class="eq-band eq-slider" />
+                <span class="text-[11px] text-slate-400 font-semibold">14kHz</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Sidebar: Playlist & Multi-Format Media Library -->
+    <aside class="lg:col-span-4 flex flex-col gap-4">
+      <!-- Drag & Drop Upload Box -->
+      <div id="dropZone" class="glass-panel rounded-2xl p-5 border-2 border-dashed border-slate-700 hover:border-sky-400 transition text-center cursor-pointer">
+        <div class="w-11 h-11 rounded-full bg-sky-500/15 text-sky-400 flex items-center justify-center mx-auto mb-2.5">
+          <i class="fa-solid fa-cloud-arrow-up text-xl"></i>
+        </div>
+        <h3 class="text-sm font-bold text-white">Drop Any Video or Audio File</h3>
+        <p class="text-xs text-slate-400 mt-1">Supports MP4, MKV, WebM, AVI, MOV, MP3, FLAC, WAV, OGG, AAC</p>
+      </div>
+
+      <!-- Playlist Panel -->
+      <div class="glass-panel rounded-2xl p-4 flex-1 flex flex-col min-h-[380px]">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
+          <div class="flex items-center gap-2">
+            <i class="fa-solid fa-list-ul text-sky-400"></i>
+            <h2 class="text-sm font-bold text-white">Media Playlist</h2>
+            <span id="playlistCount" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">3</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button data-filter="all" class="filter-btn px-2 py-1 rounded text-[11px] font-bold bg-sky-500 text-slate-950">All</button>
+            <button data-filter="video" class="filter-btn px-2 py-1 rounded text-[11px] font-bold bg-slate-800 text-slate-300">Video</button>
+            <button data-filter="audio" class="filter-btn px-2 py-1 rounded text-[11px] font-bold bg-slate-800 text-slate-300">Audio</button>
+          </div>
+        </div>
+
+        <div id="playlistContainer" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- In-App Floating Pop-up Mini Player Fallback (When Browser PiP isn't available) -->
+  <div id="miniPopupWindow" class="hidden fixed bottom-5 right-5 z-50 w-80 bg-slate-950 border-2 border-sky-500/60 rounded-2xl shadow-2xl overflow-hidden">
+    <div id="miniPopupHeader" class="bg-slate-900 px-3 py-2 flex items-center justify-between cursor-move border-b border-slate-800">
+      <span class="text-xs font-bold text-sky-400 flex items-center gap-1.5">
+        <i class="fa-solid fa-window-restore"></i> SN Pop-up Window
+      </span>
+      <button id="closeMiniPopupBtn" class="text-slate-400 hover:text-white text-xs px-1.5">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+    <div id="miniVideoSlot" class="w-full aspect-video bg-black flex items-center justify-center"></div>
+  </div>
+
+  <script>
+    // --- Elements ---
+    const media = document.getElementById('mediaElement');
+    const playPauseBtn = document.getElementById('playPauseBtn');
+    const playPauseIcon = document.getElementById('playPauseIcon');
+    const seekBar = document.getElementById('seekBar');
+    const currentTimeEl = document.getElementById('currentTimeEl');
+    const durationEl = document.getElementById('durationEl');
+    const nowPlayingTitle = document.getElementById('nowPlayingTitle');
+    const audioVisualizerOverlay = document.getElementById('audioVisualizerOverlay');
+    const audioTrackTitle = document.getElementById('audioTrackTitle');
+    const exitBgModeBtn = document.getElementById('exitBgModeBtn');
+    const playlistContainer = document.getElementById('playlistContainer');
+    const playlistCount = document.getElementById('playlistCount');
+    const fileInput = document.getElementById('fileInput');
+    const dropZone = document.getElementById('dropZone');
+
+    // --- Default Demo Media Playlist ---
+    let playlist = [
+      {
+        id: 1,
+        title: 'Big Buck Bunny (1080p HD Video)',
+        type: 'video',
+        format: 'MP4',
+        url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4'
+      },
+      {
+        id: 2,
+        title: 'Sintel Open Movie Trailer (HD)',
+        type: 'video',
+        format: 'MP4',
+        url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4'
+      },
+      {
+        id: 3,
+        title: 'SoundHelix Ambient Synth (Background Audio)',
+        type: 'audio',
+        format: 'MP3',
+        url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'
+      }
+    ];
+
+    let currentIndex = 0;
+    let currentFilter = 'all';
+    let isBackgroundMode = false;
+    let aspectModes = ['object-contain', 'object-cover', 'object-fill'];
+    let aspectLabels = ['Fit', 'Crop', 'Stretch'];
+    let aspectIdx = 0;
+    let speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    let speedIdx = 2;
+
+    // --- Web Audio API (200% Booster + 5-Band Equalizer + Visualizer) ---
+    let audioCtx, sourceNode, gainNode, bassFilter, eqFilters = [], analyser;
+    const eqFrequencies = [60, 230, 910, 3600, 14000];
+
+    function initAudioEngine() {
+      if (audioCtx) return;
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioContext();
+      sourceNode = audioCtx.createMediaElementSource(media);
+
+      // Gain node for up to 200% Volume Boost
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = 1.0;
+
+      // Sub-bass shelf filter
+      bassFilter = audioCtx.createBiquadFilter();
+      bassFilter.type = 'lowshelf';
+      bassFilter.frequency.value = 100;
+      bassFilter.gain.value = 0;
+
+      // 5-band peaking filters
+      eqFilters = eqFrequencies.map(freq => {
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'peaking';
+        filter.frequency.value = freq;
+        filter.Q.value = 1.2;
+        filter.gain.value = 0;
+        return filter;
+      });
+
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+
+      // Connect graph
+      let prevNode = sourceNode;
+      prevNode.connect(bassFilter);
+      prevNode = bassFilter;
+      eqFilters.forEach(f => {
+        prevNode.connect(f);
+        prevNode = f;
+      });
+      prevNode.connect(gainNode);
+      gainNode.connect(analyser);
+      analyser.connect(audioCtx.destination);
+
+      renderVisualizer();
+    }
+
+    function renderVisualizer() {
+      const canvas = document.getElementById('visualizerCanvas');
+      const ctx = canvas.getContext('2d');
+      const bufferLength = analyser.frequencyBinCount;
+      const dataArray = new Uint8Array(bufferLength);
+
+      function draw() {
+        requestAnimationFrame(draw);
+        analyser.getByteFrequencyData(dataArray);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        const barWidth = (canvas.width / bufferLength) * 1.8;
+        let x = 0;
+        for (let i = 0; i < bufferLength; i++) {
+          const barHeight = (dataArray[i] / 255) * canvas.height;
+          const gradient = ctx.createLinearGradient(0, canvas.height, 0, 0);
+          gradient.addColorStop(0, '#0284c7');
+          gradient.addColorStop(1, '#38bdf8');
+          ctx.fillStyle = gradient;
+          ctx.fillRect(x, canvas.height - barHeight, barWidth - 2, barHeight);
+          x += barWidth;
+        }
+      }
+      draw();
+    }
+
+    // --- Video Color, Brightness, Contrast, Highlights & Sharpness ---
+    const ctrlBrightness = document.getElementById('ctrlBrightness');
+    const ctrlContrast = document.getElementById('ctrlContrast');
+    const ctrlSaturation = document.getElementById('ctrlSaturation');
+    const ctrlHighlight = document.getElementById('ctrlHighlight');
+    const ctrlHue = document.getElementById('ctrlHue');
+    const ctrlSharpness = document.getElementById('ctrlSharpness');
+
+    function updateVideoFilters() {
+      const b = ctrlBrightness.value;
+      const c = ctrlContrast.value;
+      const s = ctrlSaturation.value;
+      const h = ctrlHighlight.value;
+      const hue = ctrlHue.value;
+      const sharp = ctrlSharpness.value;
+
+      document.getElementById('valBrightness').textContent = `${b}%`;
+      document.getElementById('valContrast').textContent = `${c}%`;
+      document.getElementById('valSaturation').textContent = `${s}%`;
+      document.getElementById('valHighlight').textContent = `${h}%`;
+      document.getElementById('valHue').textContent = `${hue}°`;
+      document.getElementById('valSharpness').textContent = `${sharp}%`;
+
+      // Gamma adjustment for Highlights
+      const gammaExp = (100 / h).toFixed(2);
+      const feGamma = document.getElementById('fe-gamma');
+      feGamma.querySelectorAll('feFuncR, feFuncG, feFuncB').forEach(fn => {
+        fn.setAttribute('exponent', gammaExp);
+      });
+
+      // Convolution matrix for Sharpness
+      const amount = (sharp / 100) * 1.5;
+      const center = 1 + 4 * amount;
+      const edge = -amount;
+      document.getElementById('fe-sharpen').setAttribute(
+        'kernelMatrix',
+        `0 ${edge} 0 ${edge} ${center} ${edge} 0 ${edge} 0`
+      );
+
+      media.style.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%) hue-rotate(${hue}deg) url(#sn-video-fx)`;
+    }
+
+    [ctrlBrightness, ctrlContrast, ctrlSaturation, ctrlHighlight, ctrlHue, ctrlSharpness].forEach(el => {
+      el.addEventListener('input', updateVideoFilters);
+    });
+
+    // Color Presets
+    document.querySelectorAll('.color-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = btn.dataset.preset;
+        if (p === 'normal') {
+          ctrlBrightness.value = 100; ctrlContrast.value = 100; ctrlSaturation.value = 100; ctrlHighlight.value = 100; ctrlHue.value = 0; ctrlSharpness.value = 0;
+        } else if (p === 'cinema') {
+          ctrlBrightness.value = 95; ctrlContrast.value = 122; ctrlSaturation.value = 112; ctrlHighlight.value = 115; ctrlHue.value = -5; ctrlSharpness.value = 25;
+        } else if (p === 'vivid') {
+          ctrlBrightness.value = 108; ctrlContrast.value = 118; ctrlSaturation.value = 148; ctrlHighlight.value = 112; ctrlHue.value = 0; ctrlSharpness.value = 35;
+        } else if (p === 'night') {
+          ctrlBrightness.value = 82; ctrlContrast.value = 92; ctrlSaturation.value = 85; ctrlHighlight.value = 90; ctrlHue.value = 18; ctrlSharpness.value = 0;
+        }
+        updateVideoFilters();
+        showHud('fa-wand-magic-sparkles', `Preset: ${btn.textContent}`);
+      });
+    });
+
+    // --- Audio Booster & Equalizer Controls ---
+    document.getElementById('ctrlBoost').addEventListener('input', (e) => {
+      initAudioEngine();
+      const val = e.target.value;
+      document.getElementById('valBoost').textContent = `${val}%`;
+      if (gainNode) gainNode.gain.value = val / 100;
+      showHud('fa-volume-high', `Volume Boost: ${val}%`);
+    });
+
+    document.getElementById('ctrlBass').addEventListener('input', (e) => {
+      initAudioEngine();
+      const val = e.target.value;
+      document.getElementById('valBass').textContent = `${val} dB`;
+      if (bassFilter) bassFilter.gain.value = Number(val);
+    });
+
+    document.querySelectorAll('.eq-band').forEach(slider => {
+      slider.addEventListener('input', (e) => {
+        initAudioEngine();
+        const idx = Number(e.target.dataset.band);
+        const val = Number(e.target.value);
+        document.getElementById(`eqVal${idx}`).textContent = `${val}dB`;
+        if (eqFilters[idx]) eqFilters[idx].gain.value = val;
+      });
+    });
+
+    const eqPresets = {
+      flat: [0, 0, 0, 0, 0],
+      bass: [8, 5, 0, 1, 2],
+      vocal: [-2, 1, 5, 4, 1],
+      rock: [6, 3, -2, 4, 6]
+    };
+
+    document.querySelectorAll('.eq-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        initAudioEngine();
+        const vals = eqPresets[btn.dataset.eq];
+        document.querySelectorAll('.eq-band').forEach((slider, idx) => {
+          slider.value = vals[idx];
+          document.getElementById(`eqVal${idx}`).textContent = `${vals[idx]}dB`;
+          if (eqFilters[idx]) eqFilters[idx].gain.value = vals[idx];
+        });
+        showHud('fa-sliders', `EQ: ${btn.textContent}`);
+      });
+    });
+
+    // --- Reset All FX ---
+    document.getElementById('resetAllFxBtn').addEventListener('click', () => {
+      ctrlBrightness.value = 100; ctrlContrast.value = 100; ctrlSaturation.value = 100;
+      ctrlHighlight.value = 100; ctrlHue.value = 0; ctrlSharpness.value = 0;
+      updateVideoFilters();
+
+      document.getElementById('ctrlBoost').value = 100;
+      document.getElementById('valBoost').textContent = '100%';
+      if (gainNode) gainNode.gain.value = 1;
+
+      document.getElementById('ctrlBass').value = 0;
+      document.getElementById('valBass').textContent = '0 dB';
+      if (bassFilter) bassFilter.gain.value = 0;
+
+      document.querySelectorAll('.eq-band').forEach((s, i) => {
+        s.value = 0;
+        document.getElementById(`eqVal${i}`).textContent = '0dB';
+        if (eqFilters[i]) eqFilters[i].gain.value = 0;
+      });
+      showHud('fa-rotate-left', 'All Video & Audio Settings Reset');
+    });
+
+    // --- Studio Tabs Switcher ---
+    document.querySelectorAll('.studio-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.studio-tab').forEach(t => {
+          t.classList.remove('bg-sky-500', 'text-slate-950');
+          t.classList.add('bg-slate-800/80', 'text-slate-300');
+        });
+        tab.classList.remove('bg-slate-800/80', 'text-slate-300');
+        tab.classList.add('bg-sky-500', 'text-slate-950');
+
+        document.getElementById('videoFxTab').classList.add('hidden');
+        document.getElementById('audioEqTab').classList.add('hidden');
+        document.getElementById(tab.dataset.tab).classList.remove('hidden');
+      });
+    });
+
+    // --- Load & Play Media ---
+    function loadTrack(index, autoPlay = true) {
+      if (!playlist[index]) return;
+      currentIndex = index;
+      const track = playlist[index];
+      media.src = track.url;
+      nowPlayingTitle.textContent = track.title;
+      audioTrackTitle.textContent = track.title;
+
+      // Show Visualizer if audio track or background mode enabled
+      if (track.type === 'audio' || isBackgroundMode) {
+        audioVisualizerOverlay.classList.remove('hidden');
+        exitBgModeBtn.classList.toggle('hidden', track.type === 'audio');
+      } else {
+        audioVisualizerOverlay.classList.add('hidden');
+      }
+
+      // Update Lock Screen Media Session API (for Background Play)
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.title,
+          artist: 'SN Player Pro',
+          album: 'SN Media Library'
+        });
+        navigator.mediaSession.setActionHandler('play', () => media.play());
+        navigator.mediaSession.setActionHandler('pause', () => media.pause());
+        navigator.mediaSession.setActionHandler('previoustrack', () => loadTrack((currentIndex - 1 + playlist.length) % playlist.length));
+        navigator.mediaSession.setActionHandler('nexttrack', () => loadTrack((currentIndex + 1) % playlist.length));
+      }
+
+      renderPlaylist();
+      if (autoPlay) {
+        initAudioEngine();
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        media.play().catch(() => {});
+      }
+    }
+
+    // --- Transport Controls ---
+    playPauseBtn.addEventListener('click', () => {
+      initAudioEngine();
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+      if (media.paused) media.play();
+      else media.pause();
+    });
+
+    media.addEventListener('play', () => {
+      playPauseIcon.className = 'fa-solid fa-pause';
+    });
+
+    media.addEventListener('pause', () => {
+      playPauseIcon.className = 'fa-solid fa-play ml-0.5';
+    });
+
+    media.addEventListener('ended', () => {
+      loadTrack((currentIndex + 1) % playlist.length, true);
+    });
+
+    document.getElementById('rewindBtn').addEventListener('click', () => {
+      media.currentTime = Math.max(0, media.currentTime - 10);
+      showHud('fa-backward', '-10s');
+    });
+
+    document.getElementById('forwardBtn').addEventListener('click', () => {
+      media.currentTime = Math.min(media.duration || 0, media.currentTime + 10);
+      showHud('fa-forward', '+10s');
+    });
+
+    document.getElementById('prevBtn').addEventListener('click', () => {
+      loadTrack((currentIndex - 1 + playlist.length) % playlist.length);
+    });
+
+    document.getElementById('nextBtn').addEventListener('click', () => {
+      loadTrack((currentIndex + 1) % playlist.length);
+    });
+
+    document.getElementById('muteBtn').addEventListener('click', () => {
+      media.muted = !media.muted;
+      document.getElementById('muteIcon').className = media.muted ? 'fa-solid fa-volume-xmark text-rose-400' : 'fa-solid fa-volume-high';
+    });
+
+    document.getElementById('speedBtn').addEventListener('click', (e) => {
+      speedIdx = (speedIdx + 1) % speeds.length;
+      media.playbackRate = speeds[speedIdx];
+      e.target.textContent = `${speeds[speedIdx]}x`;
+      showHud('fa-gauge-high', `Speed: ${speeds[speedIdx]}x`);
+    });
+
+    document.getElementById('aspectBtn').addEventListener('click', (e) => {
+      media.classList.remove(aspectModes[aspectIdx]);
+      aspectIdx = (aspectIdx + 1) % aspectModes.length;
+      media.classList.add(aspectModes[aspectIdx]);
+      e.target.textContent = aspectLabels[aspectIdx];
+      showHud('fa-expand', `Aspect: ${aspectLabels[aspectIdx]}`);
+    });
+
+    // --- Timeline Formatting ---
+    function formatTime(sec) {
+      if (isNaN(sec)) return '00:00';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    media.addEventListener('timeupdate', () => {
+      if (!media.duration) return;
+      seekBar.value = (media.currentTime / media.duration) * 100;
+      currentTimeEl.textContent = formatTime(media.currentTime);
+      durationEl.textContent = formatTime(media.duration);
+    });
+
+    seekBar.addEventListener('input', () => {
+      if (!media.duration) return;
+      media.currentTime = (seekBar.value / 100) * media.duration;
+    });
+
+    // --- Pop-up Floating Window (Picture-in-Picture + In-App Fallback) ---
+    const miniPopupWindow = document.getElementById('miniPopupWindow');
+    const miniVideoSlot = document.getElementById('miniVideoSlot');
+    const playerStage = document.getElementById('playerStage');
+
+    document.getElementById('pipBtn').addEventListener('click', async () => {
+      try {
+        if (document.pictureInPictureElement) {
+          await document.exitPictureInPicture();
+        } else if (document.pictureInPictureEnabled && playlist[currentIndex].type === 'video') {
+          await media.requestPictureInPicture();
+        } else {
+          // In-app draggable pop-up window
+          miniPopupWindow.classList.remove('hidden');
+          miniVideoSlot.appendChild(media);
+        }
+      } catch (err) {
+        miniPopupWindow.classList.remove('hidden');
+        miniVideoSlot.appendChild(media);
+      }
+    });
+
+    document.getElementById('closeMiniPopupBtn').addEventListener('click', () => {
+      miniPopupWindow.classList.add('hidden');
+      playerStage.insertBefore(media, playerStage.firstChild);
+    });
+
+    // --- Background Play Mode ---
+    document.getElementById('bgModeTopBtn').addEventListener('click', () => {
+      isBackgroundMode = !isBackgroundMode;
+      const btn = document.getElementById('bgModeTopBtn');
+      if (isBackgroundMode) {
+        btn.classList.add('border-sky-400', 'bg-sky-500/20');
+        audioVisualizerOverlay.classList.remove('hidden');
+        exitBgModeBtn.classList.remove('hidden');
+        showHud('fa-headphones', 'Background Audio Mode ON');
+      } else {
+        btn.classList.remove('border-sky-400', 'bg-sky-500/20');
+        if (playlist[currentIndex].type === 'video') {
+          audioVisualizerOverlay.classList.add('hidden');
+        }
+        showHud('fa-video', 'Video Mode Restored');
+      }
+    });
+
+    exitBgModeBtn.addEventListener('click', () => {
+      isBackgroundMode = false;
+      document.getElementById('bgModeTopBtn').classList.remove('border-sky-400', 'bg-sky-500/20');
+      audioVisualizerOverlay.classList.add('hidden');
+    });
+
+    // --- Screen Lock & Fullscreen ---
+    document.getElementById('lockScreenBtn').addEventListener('click', () => {
+      document.getElementById('lockOverlay').classList.remove('hidden');
+    });
+    document.getElementById('unlockBtn').addEventListener('click', () => {
+      document.getElementById('lockOverlay').classList.add('hidden');
+    });
+
+    document.getElementById('fullscreenBtn').addEventListener('click', () => {
+      if (!document.fullscreenElement) playerStage.requestFullscreen().catch(() => {});
+      else document.exitFullscreen();
+    });
+
+    // --- Snapshot Capture ---
+    document.getElementById('snapshotBtn').addEventListener('click', () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = media.videoWidth || 1280;
+      canvas.height = media.videoHeight || 720;
+      const ctx = canvas.getContext('2d');
+      ctx.filter = media.style.filter;
+      ctx.drawImage(media, 0, 0, canvas.width, canvas.height);
+      const link = document.createElement('a');
+      link.download = `SN_Player_Snapshot_${Date.now()}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+      showHud('fa-camera', 'HD Snapshot Saved!');
+    });
+
+    // --- File Upload & Drag-and-Drop ---
+    function handleFiles(files) {
+      Array.from(files).forEach(file => {
+        const url = URL.createObjectURL(file);
+        const ext = file.name.split('.').pop().toUpperCase();
+        const isAudio = file.type.startsWith('audio/') || ['MP3', 'WAV', 'FLAC', 'OGG', 'AAC', 'M4A'].includes(ext);
+        playlist.push({
+          id: Date.now() + Math.random(),
+          title: file.name,
+          type: isAudio ? 'audio' : 'video',
+          format: ext || 'MEDIA',
+          url
+        });
+      });
+      renderPlaylist();
+      loadTrack(playlist.length - 1, true);
+    }
+
+    fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('border-sky-400', 'bg-sky-500/10');
+    });
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.classList.remove('border-sky-400', 'bg-sky-500/10');
+    });
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('border-sky-400', 'bg-sky-500/10');
+      if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+    });
+
+    // --- Playlist Rendering & Filtering ---
+    function renderPlaylist() {
+      const filtered = playlist.filter(item => currentFilter === 'all' || item.type === currentFilter);
+      playlistCount.textContent = filtered.length;
+      playlistContainer.innerHTML = filtered.map(item => {
+        const realIdx = playlist.findIndex(p => p.id === item.id);
+        const isActive = realIdx === currentIndex;
+        return `
+          <div onclick="loadTrack(${realIdx}, true)" class="p-3 rounded-xl cursor-pointer flex items-center justify-between gap-3 transition border ${
+            isActive
+              ? 'bg-sky-500/15 border-sky-500/50 text-white'
+              : 'bg-slate-900/60 border-slate-800/80 hover:bg-slate-800/80 text-slate-300'
+          }">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                item.type === 'video' ? 'bg-indigo-500/20 text-indigo-400' : 'bg-emerald-500/20 text-emerald-400'
+              }">
+                <i class="fa-solid ${item.type === 'video' ? 'fa-film' : 'fa-music'}"></i>
+              </div>
+              <div class="min-w-0">
+                <p class="text-xs font-bold truncate">${item.title}</p>
+                <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">${item.format}</span>
+              </div>
+            </div>
+            ${isActive ? '<i class="fa-solid fa-volume-high text-sky-400 text-xs animate-pulse"></i>' : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.filter-btn').forEach(b => {
+          b.classList.remove('bg-sky-500', 'text-slate-950');
+          b.classList.add('bg-slate-800', 'text-slate-300');
+        });
+        btn.classList.remove('bg-slate-800', 'text-slate-300');
+        btn.classList.add('bg-sky-500', 'text-slate-950');
+        currentFilter = btn.dataset.filter;
+        renderPlaylist();
+      });
+    });
+
+    // --- HUD Toast Helper ---
+    let hudTimer;
+    function showHud(icon, text) {
+      const toast = document.getElementById('hudToast');
+      document.getElementById('hudIcon').className = `fa-solid ${icon} text-sky-400 text-lg`;
+      document.getElementById('hudText').textContent = text;
+      toast.classList.remove('opacity-0');
+      clearTimeout(hudTimer);
+      hudTimer = setTimeout(() => toast.classList.add('opacity-0'), 1300);
+    }
+
+    // Initialize Player
+    loadTrack(0, false);
+  </script>
+</body>
+</html>
