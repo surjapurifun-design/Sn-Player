@@ -61,7 +61,9 @@ jobs:
           fi
 
       - name: Apply Sn Player name, logo, and storage permissions
-        run: node scripts/configure-android.mjs
+        run: |
+          ls -lh public/sn-player-logo.png
+          node scripts/configure-android.mjs
 
       - name: Sync web bundle into Android project
         run: npx cap sync android
@@ -87,19 +89,20 @@ jobs:
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-debug
-          name: Sn Player v1.0.0 (Debug APK)
+          tag_name: v1.0.1-debug
+          name: Sn Player v1.0.1 (Debug APK)
           body: |
-            ## Sn Player Android APK (Debug Build)
+            ## Sn Player v1.0.1 Android APK (Debug Build)
 
             - **App Name:** Sn Player
             - **Package ID:** `com.snplayer.app`
+            - **Update:** Fixed Android Adaptive + Legacy App Icon & Splash Screen with your exact Sn Player logo.
             - **Build Type:** Debug APK (ready to install for personal testing)
 
             ### How to Install on Android Phone
             1. Download **SnPlayer-debug.apk** from the Assets list below.
-            2. Open the downloaded file from your browser or File Manager.
-            3. If Android asks for permission to install unknown apps, allow it only for your browser/file manager, complete installation, and optionally turn that permission off afterwards.
+            2. Open the downloaded file from your browser or File Manager to update/install.
+            3. If Android asks for permission to install unknown apps, allow it only for your browser/file manager.
           files: release-output/SnPlayer-debug.apk
           prerelease: true
           make_latest: true

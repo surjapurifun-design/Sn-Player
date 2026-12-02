@@ -1,6 +1,5 @@
 export const APP_NAME = 'Sn Player';
-export const APP_LOGO_URL =
-  '/assets/aistudio/file_0000000048f082089442793975541808_ad3f03d8.png';
+export const APP_LOGO_URL = '/sn-player-logo.png';
 
 export type MediaType = 'video' | 'audio';
 
