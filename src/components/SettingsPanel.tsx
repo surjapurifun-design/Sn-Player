@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Check,
+  FolderSync,
+  Gauge,
   RotateCcw,
   SlidersHorizontal,
   Volume2,
-  Gauge,
   X,
 } from 'lucide-react';
 import {
@@ -16,47 +18,67 @@ import {
   EqPresetKey,
   PLAYBACK_SPEEDS,
   PlayerSettings,
+  probeBrowserFormatSupport,
 } from '../types/playerSettings';
 
 interface SettingsPanelProps {
   isOpen: boolean;
+  initialTab?: SettingsTab;
   onClose: () => void;
   settings: PlayerSettings;
+  hiddenFileManagerAudioCount: number;
   onUpdateVideo: (patch: Partial<PlayerSettings['video']>, hudLabel?: string) => void;
   onApplyColorPreset: (preset: Exclude<ColorPresetKey, 'custom'>) => void;
   onUpdateAudio: (patch: Partial<PlayerSettings['audio']>, hudLabel?: string) => void;
   onUpdateEqBand: (bandIndex: number, gain: number) => void;
   onApplyEqPreset: (preset: Exclude<EqPresetKey, 'custom'>) => void;
   onUpdatePlayback: (patch: Partial<PlayerSettings['playback']>, hudLabel?: string) => void;
+  onToggleFileManagerAudio: (enabled: boolean) => void;
+  onOpenStorageScan: () => void;
   onResetAll: () => void;
 }
 
-type SettingsTab = 'display' | 'audio' | 'playback';
+export type SettingsTab = 'display' | 'audio' | 'playback';
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   isOpen,
+  initialTab,
   onClose,
   settings,
+  hiddenFileManagerAudioCount,
   onUpdateVideo,
   onApplyColorPreset,
   onUpdateAudio,
   onUpdateEqBand,
   onApplyEqPreset,
   onUpdatePlayback,
+  onToggleFileManagerAudio,
+  onOpenStorageScan,
   onResetAll,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('display');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'display');
+
+  React.useEffect(() => {
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
+
+  const formatSupport = useMemo(() => {
+    if (!isOpen || typeof document === 'undefined') return [];
+    return probeBrowserFormatSupport();
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const { video, audio, playback } = settings;
+  const { video, audio, playback, library } = settings;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end"
       role="dialog"
       aria-modal="true"
-      aria-label="Player Settings"
+      aria-label="Sn Player Settings"
     >
       {/* Subtle scrim so live video preview remains visible while adjusting color/brightness */}
       <button
@@ -67,7 +89,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       />
 
       {/* Drawer Panel */}
-      <aside className="relative z-10 w-full sm:max-w-[420px] max-h-[82vh] sm:max-h-none bg-[#0d121d]/95 backdrop-blur-xl border-t sm:border-t-0 sm:border-l border-slate-800/90 rounded-t-2xl sm:rounded-none flex flex-col shadow-2xl">
+      <aside className="relative z-10 w-full sm:max-w-[430px] max-h-[84vh] sm:max-h-none bg-[#0d121d]/95 backdrop-blur-xl border-t sm:border-t-0 sm:border-l border-slate-800/90 rounded-t-2xl sm:rounded-none flex flex-col shadow-2xl">
         {/* Mobile grab affordance */}
         <div className="sm:hidden flex justify-center pt-2.5 pb-1">
           <div className="w-10 h-1 rounded-full bg-slate-700" />
@@ -80,7 +102,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               Settings
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Live display color, audio equalizer, and playback
+              Color, brightness, equalizer, and file manager rules
             </p>
           </div>
           <button
@@ -118,7 +140,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               }`}
             >
               <Volume2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Sound &amp; EQ</span>
+              <span>Audio &amp; EQ</span>
             </button>
             <button
               type="button"
@@ -294,6 +316,43 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
           {activeTab === 'audio' && (
             <>
+              {/* File Manager Audio Condition Toggle */}
+              <section className="rounded-xl bg-slate-900/80 border border-slate-800/90 p-4 space-y-3">
+                <ToggleRow
+                  label="Import Audio from File Manager"
+                  description={
+                    library.includeAudioFromFileManager
+                      ? 'ON — Audio files from your File Manager are included in the app list.'
+                      : hiddenFileManagerAudioCount > 0
+                      ? `OFF — ${hiddenFileManagerAudioCount} audio file(s) found in File Manager are hidden until you turn this ON.`
+                      : 'OFF — Only Video files load from File Manager. Turn ON to include MP3, FLAC, WAV, AAC, and OGG audio files.'
+                  }
+                  checked={library.includeAudioFromFileManager}
+                  onToggle={() =>
+                    onToggleFileManagerAudio(!library.includeAudioFromFileManager)
+                  }
+                />
+
+                <div className="pt-1 border-t border-slate-800/70 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-400">
+                    Status: {library.includeAudioFromFileManager ? 'Videos + Audio' : 'Videos Only'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenStorageScan();
+                    }}
+                    className="text-xs font-medium text-sky-400 hover:text-sky-300 flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <FolderSync className="w-3.5 h-3.5" />
+                    <span>Scan File Manager</span>
+                  </button>
+                </div>
+              </section>
+
+              <hr className="border-slate-800/80" />
+
               {/* 200% Volume Boost & Sub-Bass */}
               <section className="space-y-5">
                 <h3 className="text-xs font-semibold text-slate-300">
@@ -429,7 +488,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               {/* Playback Toggles */}
               <section className="space-y-4">
                 <h3 className="text-xs font-semibold text-slate-300">
-                  Behavior
+                  Playback &amp; Library
                 </h3>
 
                 <ToggleRow
@@ -466,6 +525,41 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     )
                   }
                 />
+              </section>
+
+              <hr className="border-slate-800/80" />
+
+              {/* Real Device Format Compatibility Check */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold text-slate-300">
+                    Decoder &amp; Format Check
+                  </h3>
+                  <span className="text-[11px] text-slate-400">This device</span>
+                </div>
+                <div className="divide-y divide-slate-800/60 border border-slate-800/80 rounded-xl overflow-hidden bg-slate-900/40">
+                  {formatSupport.map((item) => (
+                    <div
+                      key={item.format}
+                      className="px-3.5 py-2 flex items-center justify-between text-xs"
+                    >
+                      <span className="text-slate-200 font-medium">
+                        {item.format}{' '}
+                        <span className="text-slate-500 font-normal">
+                          · {item.category}
+                        </span>
+                      </span>
+                      <span
+                        className={`flex items-center gap-1 font-medium ${
+                          item.supported ? 'text-emerald-400' : 'text-amber-400'
+                        }`}
+                      >
+                        {item.supported && <Check className="w-3.5 h-3.5" />}
+                        <span>{item.supported ? 'Ready' : 'Browser Limited'}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </section>
             </>
           )}
@@ -545,7 +639,7 @@ const ToggleRow: React.FC<ToggleRowProps> = ({
   checked,
   onToggle,
 }) => (
-  <div className="flex items-start justify-between gap-4 py-1">
+  <div className="flex items-start justify-between gap-4 py-0.5">
     <div>
       <p className="text-xs font-medium text-slate-200">{label}</p>
       <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{description}</p>

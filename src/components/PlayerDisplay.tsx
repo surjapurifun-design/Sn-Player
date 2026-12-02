@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
 import {
   Camera,
-  Headphones,
   ListMusic,
   Lock,
   LockOpen,
   Maximize,
   Minimize,
-  Music,
   Pause,
   PictureInPicture2,
   Play,
@@ -22,6 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  APP_LOGO_URL,
+  APP_NAME,
   MediaTrack,
   PlayerSettings,
   buildVideoCssFilter,
@@ -73,7 +74,9 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const controlsTimerRef = useRef<number | null>(null);
+  const retriedWithoutCorsRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -103,14 +106,49 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
     }, 3200);
   }, []);
 
-  // Load track source when track changes
+  // Load track source (supports MP4, WebM, MKV, MOV, MP3, FLAC, WAV, AAC, OGG, Opus, and HLS .m3u8)
   useEffect(() => {
     const media = videoRef.current;
     if (!media) return;
+
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
+    retriedWithoutCorsRef.current = false;
     setMediaError(null);
     setCurrentTime(0);
     setDuration(0);
-    media.src = track.url;
+
+    const isBlob = track.url.startsWith('blob:');
+    if (isBlob) {
+      media.removeAttribute('crossorigin');
+    } else {
+      media.crossOrigin = 'anonymous';
+    }
+
+    const isHls =
+      track.format === 'M3U8' ||
+      track.url.toLowerCase().includes('.m3u8') ||
+      track.mimeType === 'application/vnd.apple.mpegurl';
+
+    if (isHls && Hls.isSupported() && !media.canPlayType('application/vnd.apple.mpegurl')) {
+      const hls = new Hls({ enableWorker: true });
+      hlsRef.current = hls;
+      hls.loadSource(track.url);
+      hls.attachMedia(media);
+      hls.on(Hls.Events.ERROR, (_evt, data) => {
+        if (data.fatal) {
+          setMediaError(`Could not decode HLS stream (${track.format}).`);
+          setIsPlaying(false);
+        }
+      });
+    } else {
+      media.src = track.url;
+      media.load();
+    }
+
     media.playbackRate = settings.playback.playbackRate;
     media.loop = settings.playback.loopTrack;
 
@@ -118,8 +156,15 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
       try {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: track.title,
-          artist: 'SN Player',
-          album: 'Media Library',
+          artist: APP_NAME,
+          album: track.folderPath || 'Media Library',
+          artwork: [
+            {
+              src: APP_LOGO_URL,
+              sizes: '512x512',
+              type: 'image/png',
+            },
+          ],
         });
         navigator.mediaSession.setActionHandler('play', () => {
           ensureAudioEngine();
@@ -139,6 +184,13 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
         setIsPlaying(false);
       });
     }
+
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track.id, track.url, autoPlayTrigger]);
 
@@ -306,7 +358,7 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
       ctx.filter = buildVideoCssFilter(settings.video);
       ctx.drawImage(media, 0, 0, canvas.width, canvas.height);
       const link = document.createElement('a');
-      link.download = `SN_Player_Snapshot_${Date.now()}.png`;
+      link.download = `Sn_Player_Snapshot_${Date.now()}.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
       onShowHud('HD Snapshot Saved');
@@ -315,7 +367,7 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
     }
   }, [settings.video, track.type, onShowHud]);
 
-  // Keyboard shortcuts when not typing in an input
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -418,13 +470,12 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
           </div>
         )}
 
-        {/* Primary HTML5 Media Display Element */}
+        {/* Primary HTML5 Multi-Format Media Element */}
         <video
           ref={videoRef}
           className={`w-full h-full ${aspectClass} transition-[filter] duration-150`}
           style={{ filter: cssFilter }}
           playsInline
-          crossOrigin="anonymous"
           onClick={() => {
             if (!isLocked) togglePlay();
           }}
@@ -448,8 +499,24 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
             }
           }}
           onEnded={onTrackEnded}
-          onError={() => {
-            setMediaError('Unable to play this format or stream. Try adding a local file.');
+          onError={(e) => {
+            const media = e.currentTarget;
+            // Retry remote streams without crossOrigin if server rejects CORS headers
+            if (
+              !track.url.startsWith('blob:') &&
+              media.hasAttribute('crossorigin') &&
+              !retriedWithoutCorsRef.current
+            ) {
+              retriedWithoutCorsRef.current = true;
+              media.removeAttribute('crossorigin');
+              media.src = track.url;
+              media.load();
+              media.play().catch(() => {});
+              return;
+            }
+            setMediaError(
+              `This browser cannot natively decode "${track.format}" codec in this file. Supported formats include MP4, MKV (H.264/VP9), WebM, MOV, HLS (.m3u8), MP3, WAV, FLAC, AAC, M4A, and OGG/Opus.`
+            );
             setIsPlaying(false);
           }}
         />
@@ -462,13 +529,11 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
             }}
             className="absolute inset-0 bg-gradient-to-br from-[#080d18] via-[#0b1324] to-[#0a1d32] flex flex-col items-center justify-center p-6 text-center cursor-pointer"
           >
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-sky-500/12 border border-sky-400/30 flex items-center justify-center mb-4">
-              {settings.playback.backgroundAudioMode && track.type === 'video' ? (
-                <Headphones className="w-9 h-9 text-sky-400" />
-              ) : (
-                <Music className="w-9 h-9 text-sky-400" />
-              )}
-            </div>
+            <img
+              src={APP_LOGO_URL}
+              alt={`${APP_NAME} artwork`}
+              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-sky-400/35 shadow-2xl mb-4"
+            />
             <h2 className="text-base sm:text-xl font-semibold text-white max-w-md truncate">
               {track.title}
             </h2>
@@ -503,14 +568,16 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
         {isDraggingFiles && (
           <div className="absolute inset-0 z-30 bg-slate-950/85 border-2 border-dashed border-sky-400 flex flex-col items-center justify-center text-center p-6 pointer-events-none">
             <p className="text-base font-semibold text-white">Drop media files to play</p>
-            <p className="text-xs text-slate-400 mt-1">Video &amp; Audio files supported</p>
+            <p className="text-xs text-slate-400 mt-1">
+              Videos play directly · Audio requires Audio Import ON in Settings
+            </p>
           </div>
         )}
 
         {/* Media Error Message */}
         {mediaError && (
           <div className="absolute inset-x-4 top-16 z-20 flex justify-center pointer-events-none">
-            <div className="px-4 py-2.5 rounded-xl bg-slate-950/90 border border-rose-500/40 text-xs text-rose-200 max-w-md text-center">
+            <div className="px-4 py-2.5 rounded-xl bg-slate-950/92 border border-rose-500/40 text-xs text-rose-200 max-w-lg text-center leading-relaxed">
               {mediaError}
             </div>
           </div>
@@ -526,7 +593,7 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
           {hudMessage ?? ''}
         </div>
 
-        {/* Center Big Play Affordance when Paused (only when unlocked & not mini popup) */}
+        {/* Center Big Play Affordance when Paused */}
         {!isPlaying && !isLocked && !isMiniPopup && !showVisualizer && (
           <button
             type="button"
@@ -556,7 +623,7 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
           </div>
         )}
 
-        {/* Top Display Overlay (Title + Quick Display Actions) */}
+        {/* Top Display Overlay */}
         {!isLocked && !isMiniPopup && (
           <div
             className={`absolute top-0 inset-x-0 z-20 px-3 sm:px-5 pt-3 pb-8 bg-gradient-to-b from-black/80 via-black/35 to-transparent flex items-center justify-between gap-3 transition-opacity duration-200 ${
@@ -591,8 +658,8 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
               <button
                 type="button"
                 onClick={onOpenPlaylist}
-                title="Playlist"
-                aria-label="Open Playlist"
+                title="Media Library"
+                aria-label="Open Media Library"
                 className="min-w-[38px] min-h-[38px] rounded-lg bg-black/40 hover:bg-white/15 text-slate-100 flex items-center justify-center transition-colors"
               >
                 <ListMusic className="w-4 h-4" />
