@@ -1,3 +1,7 @@
+export const APP_NAME = 'Sn Player';
+export const APP_LOGO_URL =
+  '/assets/aistudio/file_0000000048f082089442793975541808_ad3f03d8.png';
+
 export type MediaType = 'video' | 'audio';
 
 export type AspectMode = 'contain' | 'cover' | 'fill';
@@ -6,13 +10,19 @@ export type ColorPresetKey = 'normal' | 'cinema' | 'vivid' | 'night' | 'custom';
 
 export type EqPresetKey = 'flat' | 'bass' | 'vocal' | 'rock' | 'custom';
 
+export type TrackSource = 'demo' | 'file-manager' | 'manual';
+
 export interface MediaTrack {
   id: string;
   title: string;
   type: MediaType;
   format: string;
   url: string;
+  source: TrackSource;
   isLocal?: boolean;
+  folderPath?: string;
+  sizeBytes?: number;
+  mimeType?: string;
 }
 
 export interface VideoDisplaySettings {
@@ -40,11 +50,62 @@ export interface PlaybackSettings {
   loopTrack: boolean;
 }
 
+export interface LibrarySettings {
+  /** Only when true will Audio files from File Manager appear in the app playlist */
+  includeAudioFromFileManager: boolean;
+}
+
 export interface PlayerSettings {
   video: VideoDisplaySettings;
   audio: AudioSettings;
   playback: PlaybackSettings;
+  library: LibrarySettings;
 }
+
+export const VIDEO_EXTENSIONS = new Set([
+  'MP4',
+  'M4V',
+  'MKV',
+  'WEBM',
+  'AVI',
+  'MOV',
+  'FLV',
+  'WMV',
+  '3GP',
+  '3G2',
+  'OGV',
+  'TS',
+  'M2TS',
+  'MTS',
+  'MPG',
+  'MPEG',
+  'VOB',
+  'M3U8',
+]);
+
+export const AUDIO_EXTENSIONS = new Set([
+  'MP3',
+  'WAV',
+  'FLAC',
+  'OGG',
+  'OGA',
+  'OPUS',
+  'AAC',
+  'M4A',
+  'WMA',
+  'AMR',
+  'AIFF',
+  'AIF',
+  'CAF',
+  'MKA',
+  'WEBA',
+]);
+
+export const VIDEO_ONLY_ACCEPT =
+  'video/*,.mp4,.m4v,.mkv,.webm,.avi,.mov,.flv,.wmv,.3gp,.3g2,.ogv,.ts,.m2ts,.mts,.mpg,.mpeg,.vob,.m3u8';
+
+export const ALL_MEDIA_ACCEPT =
+  'video/*,audio/*,.mp4,.m4v,.mkv,.webm,.avi,.mov,.flv,.wmv,.3gp,.3g2,.ogv,.ts,.m2ts,.mts,.mpg,.mpeg,.vob,.m3u8,.mp3,.wav,.flac,.ogg,.oga,.opus,.aac,.m4a,.wma,.amr,.aiff,.aif,.caf,.mka,.weba';
 
 export const EQ_BAND_LABELS = ['60Hz', '230Hz', '910Hz', '3.6kHz', '14kHz'] as const;
 export const EQ_FREQUENCIES = [60, 230, 910, 3600, 14000] as const;
@@ -59,7 +120,13 @@ export const ASPECT_OPTIONS: { value: AspectMode; label: string }[] = [
 
 export const COLOR_PRESETS: Record<
   Exclude<ColorPresetKey, 'custom'>,
-  { label: string; values: Pick<VideoDisplaySettings, 'brightness' | 'contrast' | 'saturation' | 'highlights' | 'hue' | 'sharpness'> }
+  {
+    label: string;
+    values: Pick<
+      VideoDisplaySettings,
+      'brightness' | 'contrast' | 'saturation' | 'highlights' | 'hue' | 'sharpness'
+    >;
+  }
 > = {
   normal: {
     label: 'Normal',
@@ -112,15 +179,20 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
     autoPlayNext: true,
     loopTrack: false,
   },
+  library: {
+    includeAudioFromFileManager: false,
+  },
 };
 
-export const DEFAULT_PLAYLIST: MediaTrack[] = [
+export const DEFAULT_VIDEO_PLAYLIST: MediaTrack[] = [
   {
     id: 'demo-bbb',
     title: 'Big Buck Bunny (1080p HD)',
     type: 'video',
     format: 'MP4',
     url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
+    source: 'demo',
+    mimeType: 'video/mp4',
   },
   {
     id: 'demo-sintel',
@@ -128,17 +200,22 @@ export const DEFAULT_PLAYLIST: MediaTrack[] = [
     type: 'video',
     format: 'MP4',
     url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4',
-  },
-  {
-    id: 'demo-audio',
-    title: 'SoundHelix Ambient Synth',
-    type: 'audio',
-    format: 'MP3',
-    url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+    source: 'demo',
+    mimeType: 'video/mp4',
   },
 ];
 
-const SETTINGS_STORAGE_KEY = 'sn_player_settings_v1';
+export const DEFAULT_DEMO_AUDIO_TRACK: MediaTrack = {
+  id: 'demo-audio',
+  title: 'SoundHelix Ambient Synth',
+  type: 'audio',
+  format: 'MP3',
+  url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+  source: 'demo',
+  mimeType: 'audio/mpeg',
+};
+
+const SETTINGS_STORAGE_KEY = 'sn_player_settings_v2';
 
 export function loadSavedSettings(): PlayerSettings {
   try {
@@ -156,6 +233,7 @@ export function loadSavedSettings(): PlayerSettings {
             : DEFAULT_PLAYER_SETTINGS.audio.eqBands,
       },
       playback: { ...DEFAULT_PLAYER_SETTINGS.playback, ...(parsed.playback ?? {}) },
+      library: { ...DEFAULT_PLAYER_SETTINGS.library, ...(parsed.library ?? {}) },
     };
   } catch {
     return DEFAULT_PLAYER_SETTINGS;
@@ -166,7 +244,7 @@ export function saveSettings(settings: PlayerSettings): void {
   try {
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
   } catch {
-    // Ignore storage quota errors in private browsing
+    // Ignore storage quota errors
   }
 }
 
@@ -204,4 +282,41 @@ export function hasModifiedSettings(settings: PlayerSettings): boolean {
     a.eqBands.some((b) => b !== 0) ||
     p.playbackRate !== 1.0
   );
+}
+
+export function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export interface FormatSupportEntry {
+  format: string;
+  category: MediaType;
+  supported: boolean;
+}
+
+export function probeBrowserFormatSupport(): FormatSupportEntry[] {
+  const video = document.createElement('video');
+  const audio = document.createElement('audio');
+
+  const checkVideo = (mimes: string[]) =>
+    mimes.some((m) => video.canPlayType(m) !== '');
+  const checkAudio = (mimes: string[]) =>
+    mimes.some((m) => audio.canPlayType(m) !== '' || video.canPlayType(m) !== '');
+
+  return [
+    { format: 'MP4 / M4V', category: 'video', supported: checkVideo(['video/mp4', 'video/mp4; codecs="avc1.42E01E"']) },
+    { format: 'WebM', category: 'video', supported: checkVideo(['video/webm', 'video/webm; codecs="vp9"']) },
+    { format: 'MKV', category: 'video', supported: checkVideo(['video/x-matroska', 'video/webm']) },
+    { format: 'MOV', category: 'video', supported: checkVideo(['video/quicktime', 'video/mp4']) },
+    { format: 'HLS (.m3u8)', category: 'video', supported: true },
+    { format: 'OGV / 3GP', category: 'video', supported: checkVideo(['video/ogg', 'video/3gpp']) },
+    { format: 'MP3', category: 'audio', supported: checkAudio(['audio/mpeg']) },
+    { format: 'AAC / M4A', category: 'audio', supported: checkAudio(['audio/mp4', 'audio/aac']) },
+    { format: 'WAV', category: 'audio', supported: checkAudio(['audio/wav']) },
+    { format: 'FLAC', category: 'audio', supported: checkAudio(['audio/flac', 'audio/x-flac']) },
+    { format: 'OGG / Opus', category: 'audio', supported: checkAudio(['audio/ogg', 'audio/ogg; codecs="opus"']) },
+  ];
 }
