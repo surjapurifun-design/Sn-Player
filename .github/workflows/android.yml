@@ -89,14 +89,17 @@ jobs:
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1-debug
-          name: Sn Player v1.0.1 (Debug APK)
+          tag_name: v1.0.2-debug
+          name: Sn Player v1.0.2 (Debug APK)
           body: |
-            ## Sn Player v1.0.1 Android APK (Debug Build)
+            ## Sn Player v1.0.2 Android APK (Debug Build)
 
             - **App Name:** Sn Player
             - **Package ID:** `com.snplayer.app`
-            - **Update:** Fixed Android Adaptive + Legacy App Icon & Splash Screen with your exact Sn Player logo.
+            - **What's New:**
+              - Automatic Android MediaStore Gallery & Storage Video Sync (lists all phone videos automatically after granting permission — no manual one-by-one selection).
+              - Audio files stay hidden until you turn ON "Import Audio from File Manager" in Settings.
+              - Fixed Android Adaptive + Legacy App Icon & Splash Screen with your exact Sn Player logo.
             - **Build Type:** Debug APK (ready to install for personal testing)
 
             ### How to Install on Android Phone

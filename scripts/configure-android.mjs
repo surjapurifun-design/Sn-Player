@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 
 const rootDir = process.cwd();
 const androidAppDir = path.join(rootDir, 'android', 'app');
+const androidJavaDir = path.join(androidAppDir, 'src', 'main', 'java', 'com', 'snplayer', 'app');
 const androidResDir = path.join(androidAppDir, 'src', 'main', 'res');
 const manifestPath = path.join(androidAppDir, 'src', 'main', 'AndroidManifest.xml');
 const buildGradlePath = path.join(androidAppDir, 'build.gradle');
@@ -44,10 +45,10 @@ if (fs.existsSync(stringsPath)) {
 if (fs.existsSync(buildGradlePath)) {
   let gradle = fs.readFileSync(buildGradlePath, 'utf8');
   gradle = gradle
-    .replace(/versionCode\s+\d+/, 'versionCode 2')
-    .replace(/versionName\s+"[^"]+"/, 'versionName "1.0.1"');
+    .replace(/versionCode\s+\d+/, 'versionCode 3')
+    .replace(/versionName\s+"[^"]+"/, 'versionName "1.0.2"');
   fs.writeFileSync(buildGradlePath, gradle, 'utf8');
-  console.log('Updated android/app/build.gradle to versionCode 2 / versionName 1.0.1');
+  console.log('Updated android/app/build.gradle to versionCode 3 / versionName 1.0.2');
 }
 
 // 3. Add Storage & Media permissions + safe application attributes in AndroidManifest.xml
@@ -94,7 +95,310 @@ if (fs.existsSync(manifestPath)) {
   console.log('Updated AndroidManifest.xml');
 }
 
-// 4. Remove ALL default Capacitor vector/drawable launcher icon overrides
+// 4. Write Native Android MediaLibraryPlugin.java (auto-scans ALL gallery/phone videos via MediaStore, and audio only when enabled)
+if (!fs.existsSync(androidJavaDir)) {
+  fs.mkdirSync(androidJavaDir, { recursive: true });
+}
+
+const mediaLibraryPluginJava = `package com.snplayer.app;
+
+import android.Manifest;
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+
+import java.io.File;
+
+@CapacitorPlugin(
+    name = "MediaLibrary",
+    permissions = {
+        @Permission(alias = "video", strings = { Manifest.permission.READ_MEDIA_VIDEO }),
+        @Permission(alias = "audio", strings = { Manifest.permission.READ_MEDIA_AUDIO }),
+        @Permission(alias = "storage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })
+    }
+)
+public class MediaLibraryPlugin extends Plugin {
+
+    private boolean isVideoPermissionGranted() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(
+                getContext(),
+                Manifest.permission.READ_MEDIA_VIDEO
+            ) == PackageManager.PERMISSION_GRANTED;
+        }
+        return ContextCompat.checkSelfPermission(
+            getContext(),
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean isAudioPermissionGranted() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(
+                getContext(),
+                Manifest.permission.READ_MEDIA_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED;
+        }
+        return ContextCompat.checkSelfPermission(
+            getContext(),
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @PluginMethod
+    public void checkPermissions(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("videoGranted", isVideoPermissionGranted());
+        result.put("audioGranted", isAudioPermissionGranted());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void requestAndScan(PluginCall call) {
+        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", false));
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            boolean hasVideo = isVideoPermissionGranted();
+            boolean hasAudio = isAudioPermissionGranted();
+            if (!hasVideo && includeAudio && !hasAudio) {
+                requestPermissionForAliases(new String[]{"video", "audio"}, call, "onMediaPermissionResult");
+                return;
+            } else if (!hasVideo) {
+                requestPermissionForAlias("video", call, "onMediaPermissionResult");
+                return;
+            } else if (includeAudio && !hasAudio) {
+                requestPermissionForAlias("audio", call, "onMediaPermissionResult");
+                return;
+            }
+        } else {
+            if (!isVideoPermissionGranted()) {
+                requestPermissionForAlias("storage", call, "onMediaPermissionResult");
+                return;
+            }
+        }
+
+        performMediaScan(call, includeAudio);
+    }
+
+    @PermissionCallback
+    private void onMediaPermissionResult(PluginCall call) {
+        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", false));
+        performMediaScan(call, includeAudio);
+    }
+
+    @PluginMethod
+    public void scanMedia(PluginCall call) {
+        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", false));
+        performMediaScan(call, includeAudio);
+    }
+
+    private void performMediaScan(PluginCall call, boolean includeAudio) {
+        final boolean videoGranted = isVideoPermissionGranted();
+        final boolean audioGranted = isAudioPermissionGranted();
+
+        getBridge().execute(() -> {
+            JSObject result = new JSObject();
+            result.put("granted", videoGranted);
+            result.put("videoGranted", videoGranted);
+            result.put("audioGranted", audioGranted);
+
+            JSArray videos = videoGranted ? queryVideos() : new JSArray();
+            JSArray audios = (includeAudio && audioGranted) ? queryAudios() : new JSArray();
+
+            result.put("videos", videos);
+            result.put("audios", audios);
+            result.put("totalAudioOnDevice", audios.length());
+            call.resolve(result);
+        });
+    }
+
+    private JSArray queryVideos() {
+        JSArray list = new JSArray();
+        ContentResolver resolver = getContext().getContentResolver();
+        Uri collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+
+        String[] projection = new String[] {
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATA,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME
+        };
+
+        String selection = MediaStore.Video.Media.SIZE + " > 0";
+        String sortOrder = MediaStore.Video.Media.DATE_ADDED + " DESC";
+
+        try (Cursor cursor = resolver.query(collection, projection, selection, null, sortOrder)) {
+            if (cursor == null) return list;
+            int idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID);
+            int nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME);
+            int dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA);
+            int sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE);
+            int durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION);
+            int mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE);
+            int bucketCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME);
+
+            while (cursor.moveToNext()) {
+                long id = idCol >= 0 ? cursor.getLong(idCol) : 0;
+                String name = nameCol >= 0 ? cursor.getString(nameCol) : null;
+                String dataPath = dataCol >= 0 ? cursor.getString(dataCol) : null;
+                long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0;
+                long duration = durCol >= 0 ? cursor.getLong(durCol) : 0;
+                String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : "video/mp4";
+                String bucket = bucketCol >= 0 ? cursor.getString(bucketCol) : "Gallery";
+
+                if (name == null || name.isEmpty()) {
+                    if (dataPath != null && !dataPath.isEmpty()) {
+                        name = new File(dataPath).getName();
+                    } else {
+                        name = "Video_" + id + ".mp4";
+                    }
+                }
+
+                String playableUri = resolvePlayableUri(collection, id, dataPath);
+                if (playableUri == null) continue;
+
+                JSObject item = new JSObject();
+                item.put("id", String.valueOf(id));
+                item.put("title", name);
+                item.put("type", "video");
+                item.put("format", extractExtension(name, "MP4"));
+                item.put("playableUri", playableUri);
+                item.put("folder", bucket != null && !bucket.isEmpty() ? bucket : "Gallery");
+                item.put("sizeBytes", size);
+                item.put("durationMs", duration);
+                item.put("mimeType", mime != null ? mime : "video/mp4");
+                list.put(item);
+            }
+        } catch (Exception ignored) {
+            // Return whatever items were queried safely
+        }
+        return list;
+    }
+
+    private JSArray queryAudios() {
+        JSArray list = new JSArray();
+        ContentResolver resolver = getContext().getContentResolver();
+        Uri collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+
+        String[] projection = new String[] {
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.ALBUM
+        };
+
+        String selection = MediaStore.Audio.Media.SIZE + " > 0";
+        String sortOrder = MediaStore.Audio.Media.DATE_ADDED + " DESC";
+
+        try (Cursor cursor = resolver.query(collection, projection, selection, null, sortOrder)) {
+            if (cursor == null) return list;
+            int idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID);
+            int nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
+            int dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA);
+            int sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE);
+            int durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION);
+            int mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
+            int albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM);
+
+            while (cursor.moveToNext()) {
+                long id = idCol >= 0 ? cursor.getLong(idCol) : 0;
+                String name = nameCol >= 0 ? cursor.getString(nameCol) : null;
+                String dataPath = dataCol >= 0 ? cursor.getString(dataCol) : null;
+                long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0;
+                long duration = durCol >= 0 ? cursor.getLong(durCol) : 0;
+                String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : "audio/mpeg";
+                String album = albumCol >= 0 ? cursor.getString(albumCol) : "Music";
+
+                if (name == null || name.isEmpty()) {
+                    if (dataPath != null && !dataPath.isEmpty()) {
+                        name = new File(dataPath).getName();
+                    } else {
+                        name = "Audio_" + id + ".mp3";
+                    }
+                }
+
+                String playableUri = resolvePlayableUri(collection, id, dataPath);
+                if (playableUri == null) continue;
+
+                JSObject item = new JSObject();
+                item.put("id", String.valueOf(id));
+                item.put("title", name);
+                item.put("type", "audio");
+                item.put("format", extractExtension(name, "MP3"));
+                item.put("playableUri", playableUri);
+                item.put("folder", album != null && !album.isEmpty() ? album : "Audio");
+                item.put("sizeBytes", size);
+                item.put("durationMs", duration);
+                item.put("mimeType", mime != null ? mime : "audio/mpeg");
+                list.put(item);
+            }
+        } catch (Exception ignored) {
+            // Return whatever items were queried safely
+        }
+        return list;
+    }
+
+    private String resolvePlayableUri(Uri collection, long id, String dataPath) {
+        if (dataPath != null && !dataPath.isEmpty()) {
+            File f = new File(dataPath);
+            if (f.exists() && f.canRead()) {
+                return Uri.fromFile(f).toString();
+            }
+        }
+        return ContentUris.withAppendedId(collection, id).toString();
+    }
+
+    private String extractExtension(String filename, String fallback) {
+        int dot = filename.lastIndexOf('.');
+        if (dot > 0 && dot < filename.length() - 1) {
+            return filename.substring(dot + 1).toUpperCase();
+        }
+        return fallback;
+    }
+}
+`;
+
+fs.writeFileSync(path.join(androidJavaDir, 'MediaLibraryPlugin.java'), mediaLibraryPluginJava, 'utf8');
+console.log('Created native MediaLibraryPlugin.java');
+
+// 5. Register MediaLibraryPlugin in MainActivity.java
+const mainActivityJava = `package com.snplayer.app;
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(MediaLibraryPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}
+`;
+fs.writeFileSync(path.join(androidJavaDir, 'MainActivity.java'), mainActivityJava, 'utf8');
+console.log('Updated MainActivity.java to register MediaLibraryPlugin');
+
+// 6. Remove ALL default Capacitor vector/drawable launcher icon overrides
 const staleIconFiles = [
   path.join(androidResDir, 'drawable', 'ic_launcher_background.xml'),
   path.join(androidResDir, 'drawable-v24', 'ic_launcher_foreground.xml'),
@@ -117,7 +421,7 @@ try {
   hasConvert = false;
 }
 
-// 5. Write Adaptive Icon background color (#000000 matches outer frame of Sn Player logo seamlessly)
+// 7. Write Adaptive Icon background color (#000000 matches outer frame of Sn Player logo seamlessly)
 const valuesDir = path.join(androidResDir, 'values');
 if (!fs.existsSync(valuesDir)) fs.mkdirSync(valuesDir, { recursive: true });
 fs.writeFileSync(
@@ -130,7 +434,7 @@ fs.writeFileSync(
   'utf8'
 );
 
-// 6. Write Adaptive Icon XMLs (Android 8+ / ColorOS / OneUI / MIUI / Pixel)
+// 8. Write Adaptive Icon XMLs (Android 8+ / ColorOS / OneUI / MIUI / Pixel)
 const adaptiveDir = path.join(androidResDir, 'mipmap-anydpi-v26');
 if (!fs.existsSync(adaptiveDir)) fs.mkdirSync(adaptiveDir, { recursive: true });
 
@@ -143,7 +447,7 @@ const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>
 fs.writeFileSync(path.join(adaptiveDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
 fs.writeFileSync(path.join(adaptiveDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
 
-// 7. Generate crisp PNG launcher icons AND properly padded adaptive foreground icons across all DPIs
+// 9. Generate crisp PNG launcher icons AND properly padded adaptive foreground icons across all DPIs
 const mipmapTargets = [
   { dir: 'mipmap-mdpi', legacySize: 48, adaptiveSize: 108 },
   { dir: 'mipmap-hdpi', legacySize: 72, adaptiveSize: 162 },
@@ -161,7 +465,6 @@ for (const { dir, legacySize, adaptiveSize } of mipmapTargets) {
   const outForeground = path.join(targetDir, 'ic_launcher_foreground.png');
 
   if (hasConvert) {
-    // Legacy icon (full square)
     execFileSync('convert', [
       logoSourcePath,
       '-filter',
@@ -172,8 +475,6 @@ for (const { dir, legacySize, adaptiveSize } of mipmapTargets) {
     ]);
     fs.copyFileSync(outLauncher, outRound);
 
-    // Adaptive foreground icon: logo scaled cleanly to 74% safe zone centered on black/transparent canvas
-    // so circular/squircle launcher masks never crop the face or "SN Player" text
     const innerSize = Math.round(adaptiveSize * 0.74);
     execFileSync('convert', [
       logoSourcePath,
@@ -197,7 +498,7 @@ for (const { dir, legacySize, adaptiveSize } of mipmapTargets) {
 }
 console.log('Generated Sn Player legacy + adaptive launcher icons across all Android DPIs');
 
-// 8. Replace all default Capacitor splash.png files with dark Sn Player branded splash
+// 10. Replace all default Capacitor splash.png files with dark Sn Player branded splash
 function findSplashFiles(dir) {
   const results = [];
   if (!fs.existsSync(dir)) return results;

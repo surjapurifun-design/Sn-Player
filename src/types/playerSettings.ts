@@ -21,6 +21,7 @@ export interface MediaTrack {
   isLocal?: boolean;
   folderPath?: string;
   sizeBytes?: number;
+  durationMs?: number;
   mimeType?: string;
 }
 
@@ -288,6 +289,18 @@ export function formatBytes(bytes?: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function formatDurationMs(durationMs?: number): string {
+  if (!durationMs || durationMs <= 0) return '';
+  const totalSec = Math.floor(durationMs / 1000);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export interface FormatSupportEntry {
