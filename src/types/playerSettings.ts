@@ -20,6 +20,7 @@ export interface MediaTrack {
   source: TrackSource;
   isLocal?: boolean;
   folderPath?: string;
+  folderFullPath?: string;
   sizeBytes?: number;
   durationMs?: number;
   mimeType?: string;

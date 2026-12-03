@@ -45,10 +45,10 @@ if (fs.existsSync(stringsPath)) {
 if (fs.existsSync(buildGradlePath)) {
   let gradle = fs.readFileSync(buildGradlePath, 'utf8');
   gradle = gradle
-    .replace(/versionCode\s+\d+/, 'versionCode 4')
-    .replace(/versionName\s+"[^"]+"/, 'versionName "1.0.3"');
+    .replace(/versionCode\s+\d+/, 'versionCode 5')
+    .replace(/versionName\s+"[^"]+"/, 'versionName "1.0.4"');
   fs.writeFileSync(buildGradlePath, gradle, 'utf8');
-  console.log('Updated android/app/build.gradle to versionCode 4 / versionName 1.0.3');
+  console.log('Updated android/app/build.gradle to versionCode 5 / versionName 1.0.4');
 }
 
 // 3. Add Storage & Media permissions (Android 8 through Android 15 + MX-style All Files Access)
@@ -181,6 +181,7 @@ public class MediaLibraryPlugin extends Plugin {
         String format;
         String playableUri;
         String folder;
+        String folderFullPath;
         long sizeBytes;
         long durationMs;
         String mimeType;
@@ -393,6 +394,7 @@ public class MediaLibraryPlugin extends Plugin {
             item.put("format", r.format);
             item.put("playableUri", r.playableUri);
             item.put("folder", r.folder);
+            item.put("folderFullPath", r.folderFullPath != null ? r.folderFullPath : r.folder);
             item.put("sizeBytes", r.sizeBytes);
             item.put("durationMs", r.durationMs);
             item.put("mimeType", r.mimeType);
@@ -405,7 +407,7 @@ public class MediaLibraryPlugin extends Plugin {
         ContentResolver resolver = getContext().getContentResolver();
         Uri collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
 
-        String[] projection = new String[] {
+        List<String> projList = new ArrayList<>(Arrays.asList(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.DISPLAY_NAME,
             MediaStore.Video.Media.DATA,
@@ -414,7 +416,11 @@ public class MediaLibraryPlugin extends Plugin {
             MediaStore.Video.Media.MIME_TYPE,
             MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Video.Media.DATE_MODIFIED
-        };
+        ));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projList.add(MediaStore.MediaColumns.RELATIVE_PATH);
+        }
+        String[] projection = projList.toArray(new String[0]);
 
         String sortOrder = MediaStore.Video.Media.DATE_MODIFIED + " DESC";
 
@@ -428,11 +434,15 @@ public class MediaLibraryPlugin extends Plugin {
             int mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE);
             int bucketCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME);
             int dateCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED);
+            int relPathCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ? cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                : -1;
 
             while (cursor.moveToNext()) {
                 long id = idCol >= 0 ? cursor.getLong(idCol) : 0;
                 String name = nameCol >= 0 ? cursor.getString(nameCol) : null;
                 String dataPath = dataCol >= 0 ? cursor.getString(dataCol) : null;
+                String relPath = relPathCol >= 0 ? cursor.getString(relPathCol) : null;
                 long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0;
                 long duration = durCol >= 0 ? cursor.getLong(durCol) : 0;
                 String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : "video/mp4";
@@ -462,7 +472,8 @@ public class MediaLibraryPlugin extends Plugin {
                 rec.type = "video";
                 rec.format = extractExtension(name, "MP4");
                 rec.playableUri = playableUri;
-                rec.folder = resolveFolderName(bucket, dataPath, "Gallery");
+                rec.folder = resolveFolderName(relPath, dataPath, bucket, "Internal Storage");
+                rec.folderFullPath = resolveFolderFullPath(relPath, dataPath, rec.folder);
                 rec.sizeBytes = size;
                 rec.durationMs = duration;
                 rec.mimeType = mime != null ? mime : "video/mp4";
@@ -478,7 +489,7 @@ public class MediaLibraryPlugin extends Plugin {
         ContentResolver resolver = getContext().getContentResolver();
         Uri collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
 
-        String[] projection = new String[] {
+        List<String> projList = new ArrayList<>(Arrays.asList(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.DATA,
@@ -487,7 +498,11 @@ public class MediaLibraryPlugin extends Plugin {
             MediaStore.Audio.Media.MIME_TYPE,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DATE_MODIFIED
-        };
+        ));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projList.add(MediaStore.MediaColumns.RELATIVE_PATH);
+        }
+        String[] projection = projList.toArray(new String[0]);
 
         String sortOrder = MediaStore.Audio.Media.DATE_MODIFIED + " DESC";
 
@@ -501,11 +516,15 @@ public class MediaLibraryPlugin extends Plugin {
             int mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
             int albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM);
             int dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED);
+            int relPathCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ? cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                : -1;
 
             while (cursor.moveToNext()) {
                 long id = idCol >= 0 ? cursor.getLong(idCol) : 0;
                 String name = nameCol >= 0 ? cursor.getString(nameCol) : null;
                 String dataPath = dataCol >= 0 ? cursor.getString(dataCol) : null;
+                String relPath = relPathCol >= 0 ? cursor.getString(relPathCol) : null;
                 long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0;
                 long duration = durCol >= 0 ? cursor.getLong(durCol) : 0;
                 String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : "audio/mpeg";
@@ -536,7 +555,8 @@ public class MediaLibraryPlugin extends Plugin {
                 rec.type = "audio";
                 rec.format = extractExtension(name, "MP3");
                 rec.playableUri = playableUri;
-                rec.folder = resolveFolderName(null, dataPath, (album != null && !album.isEmpty()) ? album : "Music");
+                rec.folder = resolveFolderName(relPath, dataPath, null, (album != null && !album.isEmpty()) ? album : "Music");
+                rec.folderFullPath = resolveFolderFullPath(relPath, dataPath, rec.folder);
                 rec.sizeBytes = size;
                 rec.durationMs = duration;
                 rec.mimeType = mime != null ? mime : "audio/mpeg";
@@ -557,14 +577,18 @@ public class MediaLibraryPlugin extends Plugin {
         ContentResolver resolver = getContext().getContentResolver();
         Uri collection = MediaStore.Files.getContentUri("external");
 
-        String[] projection = new String[] {
+        List<String> projList = new ArrayList<>(Arrays.asList(
             MediaStore.Files.FileColumns._ID,
             MediaStore.Files.FileColumns.DISPLAY_NAME,
             MediaStore.Files.FileColumns.DATA,
             MediaStore.Files.FileColumns.SIZE,
             MediaStore.Files.FileColumns.MIME_TYPE,
             MediaStore.Files.FileColumns.DATE_MODIFIED
-        };
+        ));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projList.add(MediaStore.MediaColumns.RELATIVE_PATH);
+        }
+        String[] projection = projList.toArray(new String[0]);
 
         String sortOrder = MediaStore.Files.FileColumns.DATE_MODIFIED + " DESC";
 
@@ -576,9 +600,13 @@ public class MediaLibraryPlugin extends Plugin {
             int sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE);
             int mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE);
             int dateCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED);
+            int relPathCol = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ? cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                : -1;
 
             while (cursor.moveToNext()) {
                 String dataPath = dataCol >= 0 ? cursor.getString(dataCol) : null;
+                String relPath = relPathCol >= 0 ? cursor.getString(relPathCol) : null;
                 String name = nameCol >= 0 ? cursor.getString(nameCol) : null;
                 String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : null;
 
@@ -620,7 +648,8 @@ public class MediaLibraryPlugin extends Plugin {
                 rec.type = type;
                 rec.format = ext.isEmpty() ? (isVid ? "VIDEO" : "AUDIO") : ext.toUpperCase(Locale.ROOT);
                 rec.playableUri = playableUri;
-                rec.folder = resolveFolderName(null, dataPath, isVid ? "Phone Storage" : "Audio");
+                rec.folder = resolveFolderName(relPath, dataPath, null, "Internal Storage");
+                rec.folderFullPath = resolveFolderFullPath(relPath, dataPath, rec.folder);
                 rec.sizeBytes = size;
                 rec.durationMs = 0;
                 rec.mimeType = mime != null ? mime : (isVid ? "video/mp4" : "audio/mpeg");
@@ -726,10 +755,8 @@ public class MediaLibraryPlugin extends Plugin {
                 if (targetMap.containsKey(key)) continue;
 
                 counter[0]++;
-                File parent = child.getParentFile();
-                String folderName = (parent != null && parent.getName() != null && !parent.getName().isEmpty())
-                    ? parent.getName()
-                    : "Phone Storage";
+                String folderName = resolveFolderName(null, path, null, "Internal Storage");
+                String folderFull = resolveFolderFullPath(null, path, folderName);
 
                 MediaRecord rec = new MediaRecord();
                 rec.key = key;
@@ -739,6 +766,7 @@ public class MediaLibraryPlugin extends Plugin {
                 rec.format = ext.toUpperCase(Locale.ROOT);
                 rec.playableUri = Uri.fromFile(child).toString();
                 rec.folder = folderName;
+                rec.folderFullPath = folderFull;
                 rec.sizeBytes = size;
                 rec.durationMs = 0;
                 rec.mimeType = isVid ? ("video/" + ext) : ("audio/" + ext);
@@ -765,17 +793,72 @@ public class MediaLibraryPlugin extends Plugin {
         return type + ":id:" + id;
     }
 
-    private String resolveFolderName(String bucket, String dataPath, String fallback) {
+    private String normalizeStorageFolderName(String rawName) {
+        if (rawName == null) return null;
+        String clean = rawName.trim();
+        if (clean.isEmpty() || clean.equals("0") || clean.equalsIgnoreCase("emulated") || clean.equalsIgnoreCase("sdcard0")) {
+            return "Internal Storage";
+        }
+        return clean;
+    }
+
+    private String resolveFolderName(String relPath, String dataPath, String bucket, String fallback) {
+        // 1. Prefer real parent folder from DATA file path (e.g. /storage/emulated/0/Download/x.mp4 -> Download)
+        if (dataPath != null && !dataPath.isEmpty()) {
+            File parent = new File(dataPath).getParentFile();
+            if (parent != null) {
+                String candidate = normalizeStorageFolderName(parent.getName());
+                if (candidate != null) return candidate;
+            }
+        }
+        // 2. Next prefer Android 10+ RELATIVE_PATH (e.g. "DCIM/Camera/" -> "Camera", "Download/" -> "Download")
+        if (relPath != null && !relPath.trim().isEmpty()) {
+            String trimmed = relPath.trim();
+            while (trimmed.endsWith("/")) trimmed = trimmed.substring(0, trimmed.length() - 1);
+            while (trimmed.startsWith("/")) trimmed = trimmed.substring(1);
+            if (!trimmed.isEmpty()) {
+                int lastSlash = trimmed.lastIndexOf('/');
+                String leaf = lastSlash >= 0 ? trimmed.substring(lastSlash + 1) : trimmed;
+                String candidate = normalizeStorageFolderName(leaf);
+                if (candidate != null) return candidate;
+            }
+        }
+        // 3. Fallback to MediaStore BUCKET_DISPLAY_NAME
         if (bucket != null && !bucket.trim().isEmpty()) {
-            return bucket.trim();
+            String candidate = normalizeStorageFolderName(bucket);
+            if (candidate != null) return candidate;
+        }
+        return fallback;
+    }
+
+    private String resolveFolderFullPath(String relPath, String dataPath, String fallbackFolder) {
+        if (relPath != null && !relPath.trim().isEmpty()) {
+            String trimmed = relPath.trim();
+            while (trimmed.endsWith("/")) trimmed = trimmed.substring(0, trimmed.length() - 1);
+            while (trimmed.startsWith("/")) trimmed = trimmed.substring(1);
+            if (!trimmed.isEmpty()) {
+                return trimmed.replace("/", " / ");
+            }
         }
         if (dataPath != null && !dataPath.isEmpty()) {
             File parent = new File(dataPath).getParentFile();
-            if (parent != null && parent.getName() != null && !parent.getName().isEmpty()) {
-                return parent.getName();
+            if (parent != null) {
+                String abs = parent.getAbsolutePath();
+                String primaryPrefix = "/storage/emulated/0";
+                if (abs.equals(primaryPrefix)) {
+                    return "Internal Storage";
+                }
+                if (abs.startsWith(primaryPrefix + "/")) {
+                    String sub = abs.substring(primaryPrefix.length() + 1);
+                    if (!sub.isEmpty()) return sub.replace("/", " / ");
+                }
+                if (abs.startsWith("/storage/")) {
+                    String sub = abs.substring("/storage/".length());
+                    if (!sub.isEmpty()) return sub.replace("/", " / ");
+                }
             }
         }
-        return fallback;
+        return fallbackFolder;
     }
 
     private String resolvePlayableUri(Uri collection, long id, String dataPath) {

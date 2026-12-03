@@ -54,8 +54,10 @@ function fileToTrack(
   file: File,
   classified: { type: MediaType; format: string },
   source: TrackSource,
-  folderPath?: string
+  fullRelativePath?: string
 ): MediaTrack {
+  const cleanFull = fullRelativePath?.replace(/^\/+|\/+$/g, '') || '';
+  const leafFolder = cleanFull ? cleanFull.split('/').pop() || cleanFull : undefined;
   return {
     id: `${source}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
     title: file.name,
@@ -64,7 +66,8 @@ function fileToTrack(
     url: URL.createObjectURL(file),
     source,
     isLocal: true,
-    folderPath: folderPath || undefined,
+    folderPath: leafFolder,
+    folderFullPath: cleanFull || undefined,
     sizeBytes: file.size,
     mimeType: file.type || undefined,
   };

@@ -39,6 +39,7 @@ interface NativeMediaItem {
   format: string;
   playableUri: string;
   folder: string;
+  folderFullPath?: string;
   sizeBytes: number;
   durationMs: number;
   mimeType: string;
@@ -128,7 +129,8 @@ function convertNativeItems(items: NativeMediaItem[] | undefined): MediaTrack[] 
         url,
         source: 'file-manager',
         isLocal: false, // Managed by Android MediaStore / filesystem (never revokeObjectURL)
-        folderPath: item.folder || 'Phone Storage',
+        folderPath: item.folder || 'Internal Storage',
+        folderFullPath: item.folderFullPath || item.folder || 'Internal Storage',
         sizeBytes: item.sizeBytes || 0,
         durationMs: item.durationMs || 0,
         mimeType: item.mimeType || undefined,
