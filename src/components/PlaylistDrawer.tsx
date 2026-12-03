@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   Film,
+  Folder,
   FolderPlus,
+  HardDrive,
   Music,
   RefreshCw,
   Search,
@@ -26,11 +28,16 @@ interface PlaylistDrawerProps {
   currentIndex: number;
   scannedFolderName: string | null;
   isNativeAndroid: boolean;
+  hasAllFilesAccess: boolean;
+  canUseAllFilesAccess: boolean;
+  partialVideoAccess: boolean;
   isSyncing: boolean;
   includeAudioFromFileManager: boolean;
   hiddenAudioCount: number;
   onSelectTrack: (index: number) => void;
   onRequestStorageScan: () => void;
+  onOpenAllFilesAccess: () => void;
+  onOpenAndroidSettings: () => void;
   onAddFiles: (files: FileList | File[]) => void;
   onRemoveTrack: (id: string) => void;
   onOpenAudioSettings: () => void;
@@ -45,24 +52,57 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
   currentIndex,
   scannedFolderName,
   isNativeAndroid,
+  hasAllFilesAccess,
+  canUseAllFilesAccess,
+  partialVideoAccess,
   isSyncing,
   includeAudioFromFileManager,
   hiddenAudioCount,
   onSelectTrack,
   onRequestStorageScan,
+  onOpenAllFilesAccess,
+  onOpenAndroidSettings,
   onAddFiles,
   onRemoveTrack,
   onOpenAudioSettings,
 }) => {
   const [filter, setFilter] = useState<FilterMode>('all');
+  const [selectedFolder, setSelectedFolder] = useState<string>('ALL');
   const [query, setQuery] = useState('');
   const [isDragging, setIsDragging] = useState(false);
+
+  const counts = useMemo(() => {
+    let videos = 0;
+    let audios = 0;
+    for (const t of playlist) {
+      if (t.type === 'video') videos++;
+      else audios++;
+    }
+    return { all: playlist.length, video: videos, audio: audios };
+  }, [playlist]);
+
+  const folders = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const track of playlist) {
+      if (filter !== 'all' && track.type !== filter) continue;
+      const folder = track.folderPath?.trim();
+      if (!folder) continue;
+      map.set(folder, (map.get(folder) ?? 0) + 1);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [playlist, filter]);
+
+  const activeFolder =
+    selectedFolder !== 'ALL' && folders.some(([name]) => name === selectedFolder)
+      ? selectedFolder
+      : 'ALL';
 
   const filteredTracks = useMemo(() => {
     const q = query.trim().toLowerCase();
     return playlist
       .map((track, index) => ({ track, index }))
       .filter(({ track }) => filter === 'all' || track.type === filter)
+      .filter(({ track }) => activeFolder === 'ALL' || track.folderPath === activeFolder)
       .filter(({ track }) => {
         if (!q) return true;
         return (
@@ -71,7 +111,7 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
           track.format.toLowerCase().includes(q)
         );
       });
-  }, [playlist, filter, query]);
+  }, [playlist, filter, activeFolder, query]);
 
   if (!isOpen) return null;
 
@@ -97,7 +137,7 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
         className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
       />
 
-      <aside className="relative z-10 w-full sm:max-w-[420px] max-h-[86vh] sm:max-h-none bg-[#0d121d]/95 backdrop-blur-xl border-t sm:border-t-0 sm:border-l border-slate-800/90 rounded-t-2xl sm:rounded-none flex flex-col shadow-2xl">
+      <aside className="relative z-10 w-full sm:max-w-[440px] max-h-[88vh] sm:max-h-none bg-[#0d121d]/95 backdrop-blur-xl border-t sm:border-t-0 sm:border-l border-slate-800/90 rounded-t-2xl sm:rounded-none flex flex-col shadow-2xl">
         {/* Mobile grab handle */}
         <div className="sm:hidden flex justify-center pt-2.5 pb-1">
           <div className="w-10 h-1 rounded-full bg-slate-700" />
@@ -110,7 +150,7 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
               Media Library
             </h2>
             <p className="text-xs text-slate-400 mt-0.5 truncate font-mono-num">
-              {filteredTracks.length} {filteredTracks.length === 1 ? 'file' : 'files'}
+              {counts.video} videos · {counts.audio} audio
               {scannedFolderName ? ` · ${scannedFolderName}` : ''}
             </p>
           </div>
@@ -124,7 +164,7 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
           </button>
         </div>
 
-        {/* Auto-Sync Gallery CTA + Manual Fallback */}
+        {/* Auto-Sync Media CTA + Deep Scan Helper */}
         <div className="px-5 pt-4 pb-3 space-y-2.5">
           <button
             type="button"
@@ -135,14 +175,49 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
             <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
             <span>
               {isSyncing
-                ? 'Syncing Phone Videos…'
+                ? 'Syncing All Videos & Audio…'
                 : isNativeAndroid
-                ? 'Auto-Sync All Gallery Videos'
+                ? 'Refresh All Phone Videos & Audio'
                 : scannedFolderName
                 ? 'Rescan File Manager Folder'
-                : 'Scan Videos from File Manager'}
+                : 'Scan Videos & Audio from File Manager'}
             </span>
           </button>
+
+          {/* Android 14 Partial Access Notice */}
+          {isNativeAndroid && partialVideoAccess && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
+              <p className="text-[11px] text-amber-200 leading-snug">
+                Android limited access to selected videos only.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenAndroidSettings}
+                className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap underline underline-offset-4 shrink-0"
+              >
+                Allow All
+              </button>
+            </div>
+          )}
+
+          {/* Android 11+ Optional MX Deep Scan ("All Files Access") */}
+          {isNativeAndroid && canUseAllFilesAccess && !hasAllFilesAccess && (
+            <div className="px-3.5 py-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <HardDrive className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <p className="text-[11px] text-slate-300 truncate">
+                  Missing WhatsApp / MKV / SD folders?
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenAllFilesAccess}
+                className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 whitespace-nowrap underline underline-offset-4 shrink-0"
+              >
+                All Files Access
+              </button>
+            </div>
+          )}
 
           {!isNativeAndroid && (
             <div
@@ -189,38 +264,79 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search videos, folders, formats..."
+                placeholder="Search videos, songs, folders..."
                 className="w-full h-9 pl-8 pr-3 rounded-lg bg-slate-900/80 border border-slate-800 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/70"
               />
             </div>
           )}
         </div>
 
-        {/* Filter Segmented Control */}
-        <div className="px-5 pb-3">
+        {/* Filter Segmented Control with Live Counts */}
+        <div className="px-5 pb-2.5">
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-800/80">
-            {(['all', 'video', 'audio'] as FilterMode[]).map((mode) => (
+            {(
+              [
+                { id: 'all', label: `All (${counts.all})` },
+                { id: 'video', label: `Videos (${counts.video})` },
+                { id: 'audio', label: `Audio (${counts.audio})` },
+              ] as const
+            ).map((tab) => (
               <button
-                key={mode}
+                key={tab.id}
                 type="button"
-                onClick={() => setFilter(mode)}
-                className={`min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors whitespace-nowrap ${
-                  filter === mode
+                onClick={() => setFilter(tab.id)}
+                className={`min-h-[36px] px-2 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap font-mono-num ${
+                  filter === tab.id
                     ? 'bg-sky-500 text-slate-950 font-semibold'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                {mode}
+                {tab.label}
               </button>
             ))}
           </div>
         </div>
 
-        {/* Hidden Audio Notice when Audio File Manager Setting is OFF */}
+        {/* MX-Player-Style Folder Strip when 2+ folders exist */}
+        {folders.length >= 2 && (
+          <div className="px-5 pb-2.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setSelectedFolder('ALL')}
+                className={`shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  activeFolder === 'ALL'
+                    ? 'bg-sky-500/15 border-sky-400/70 text-sky-300'
+                    : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Folder className="w-3 h-3" />
+                <span>All Folders</span>
+              </button>
+              {folders.map(([folderName, count]) => (
+                <button
+                  key={folderName}
+                  type="button"
+                  onClick={() => setSelectedFolder(folderName)}
+                  className={`shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-medium border flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    activeFolder === folderName
+                      ? 'bg-sky-500/15 border-sky-400/70 text-sky-300'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="max-w-[120px] truncate">{folderName}</span>
+                  <span className="font-mono-num text-[10px] opacity-75">({count})</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Hidden Audio Notice if user manually turned OFF Audio in Settings */}
         {!includeAudioFromFileManager && hiddenAudioCount > 0 && filter !== 'audio' && (
           <div className="mx-5 mb-2.5 px-3.5 py-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-3">
             <p className="text-[11px] text-slate-400">
-              {hiddenAudioCount} audio {hiddenAudioCount === 1 ? 'file' : 'files'} skipped from File Manager
+              {hiddenAudioCount} audio {hiddenAudioCount === 1 ? 'file' : 'files'} hidden by Settings
             </p>
             <button
               type="button"
@@ -244,14 +360,11 @@ export const PlaylistDrawer: React.FC<PlaylistDrawerProps> = ({
               </div>
               <div className="space-y-1">
                 <p className="text-sm font-medium text-slate-200">
-                  Audio File Manager Import is OFF
+                  Phone Audio Sync is OFF
                 </p>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Audio files from File Manager only appear here when you turn ON
-                  &ldquo;Import Audio from File Manager&rdquo; inside Settings.
-                  {hiddenAudioCount > 0
-                    ? ` (${hiddenAudioCount} audio files ready to load)`
-                    : ''}
+                  Turn ON &ldquo;Import Audio from File Manager&rdquo; in Settings to show all
+                  MP3, M4A, WAV, FLAC, and OGG files from your phone.
                 </p>
               </div>
               <button

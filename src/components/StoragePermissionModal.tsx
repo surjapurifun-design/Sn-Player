@@ -1,5 +1,13 @@
 import React from 'react';
-import { FileVideo, FolderOpen, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import {
+  FileVideo,
+  FolderOpen,
+  HardDrive,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { APP_LOGO_URL, APP_NAME } from '../types/playerSettings';
 
 interface StoragePermissionModalProps {
@@ -7,9 +15,14 @@ interface StoragePermissionModalProps {
   onClose: () => void;
   isNativeAndroid: boolean;
   includeAudioEnabled: boolean;
+  permissionPreviouslyDenied: boolean;
+  hasAllFilesAccess: boolean;
+  canUseAllFilesAccess: boolean;
   isScanning: boolean;
   scannedCount: number;
   onGrantFolderScan: () => void;
+  onOpenAllFilesAccess: () => void;
+  onOpenAndroidSettings: () => void;
   onPickFilesFallback: () => void;
   onOpenSettings: () => void;
 }
@@ -19,9 +32,14 @@ export const StoragePermissionModal: React.FC<StoragePermissionModalProps> = ({
   onClose,
   isNativeAndroid,
   includeAudioEnabled,
+  permissionPreviouslyDenied,
+  hasAllFilesAccess,
+  canUseAllFilesAccess,
   isScanning,
   scannedCount,
   onGrantFolderScan,
+  onOpenAllFilesAccess,
+  onOpenAndroidSettings,
   onPickFilesFallback,
   onOpenSettings,
 }) => {
@@ -55,11 +73,11 @@ export const StoragePermissionModal: React.FC<StoragePermissionModalProps> = ({
                 id="storage-perm-title"
                 className="text-base font-semibold text-white tracking-tight"
               >
-                {isNativeAndroid ? 'Gallery & Storage Permission' : 'File Manager Permission'}
+                {isNativeAndroid ? 'Media & Storage Permission' : 'File Manager Permission'}
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isNativeAndroid
-                  ? `Auto-sync all phone videos into ${APP_NAME}`
+                  ? `Auto-sync all phone Videos & Audio into ${APP_NAME}`
                   : `${APP_NAME} wants to scan your media folder`}
               </p>
             </div>
@@ -81,33 +99,48 @@ export const StoragePermissionModal: React.FC<StoragePermissionModalProps> = ({
             <p className="text-xs text-slate-300 leading-relaxed">
               {isNativeAndroid ? (
                 <>
-                  Allow media access so{' '}
-                  <span className="text-white font-medium">{APP_NAME}</span> can{' '}
-                  <span className="text-sky-300 font-medium">automatically sync every video</span>{' '}
-                  from your Gallery, Camera, Downloads, and File Manager into your playlist
-                  — no need to add files one by one.
+                  Allow media permission once and{' '}
+                  <span className="text-white font-medium">{APP_NAME}</span> will{' '}
+                  <span className="text-sky-300 font-medium">
+                    automatically sync every Video &amp; Audio file
+                  </span>{' '}
+                  from Gallery, Downloads, Camera, WhatsApp, Movies, Music, and File Manager —
+                  no manual selection needed.
                 </>
               ) : (
                 <>
-                  Allow access to select your Device Storage or Videos folder. All
-                  videos inside that folder will automatically appear in your{' '}
-                  <span className="text-white font-medium">{APP_NAME}</span> playlist.
-                  Files stay 100% private on your device.
+                  Allow access to select your Device Storage or Media folder. All videos and
+                  audio inside that folder will automatically appear in your{' '}
+                  <span className="text-white font-medium">{APP_NAME}</span> playlist. Files
+                  stay 100% private on your device.
                 </>
               )}
             </p>
           </div>
 
-          {/* Audio Import Condition Notice */}
+          {isNativeAndroid && permissionPreviouslyDenied && (
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 space-y-2">
+              <p className="text-xs font-medium text-amber-300">
+                Permission was blocked by Android
+              </p>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                Open App Settings → Permissions and allow <strong>Music and audio</strong> +{' '}
+                <strong>Photos and videos</strong> (or enable All Files Access below), then come
+                back to {APP_NAME}.
+              </p>
+            </div>
+          )}
+
+          {/* Audio Import Toggle Notice */}
           <div className="rounded-xl bg-slate-900/80 border border-slate-800/90 px-4 py-3 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-medium text-slate-200">
-                Audio File Manager Import
+                Auto-Sync Phone Audio + Videos
               </p>
               <p className="text-[11px] text-slate-400 mt-0.5">
                 {includeAudioEnabled
-                  ? 'Enabled — Videos and Audio files will both auto-sync.'
-                  : 'Disabled — Only Videos will auto-sync until turned ON in Settings.'}
+                  ? 'ON — Both Videos and Audio files sync automatically.'
+                  : 'OFF — Only Videos sync (turn ON in Settings to include Audio).'}
               </p>
             </div>
             <button
@@ -125,7 +158,7 @@ export const StoragePermissionModal: React.FC<StoragePermissionModalProps> = ({
           {isScanning && (
             <p className="text-xs font-mono-num text-sky-400 text-center">
               {isNativeAndroid
-                ? 'Syncing all phone videos…'
+                ? 'Scanning phone storage for all videos & audio…'
                 : `Scanning media files… (${scannedCount} found)`}
             </p>
           )}
@@ -146,31 +179,65 @@ export const StoragePermissionModal: React.FC<StoragePermissionModalProps> = ({
             )}
             <span>
               {isScanning
-                ? 'Syncing Videos…'
+                ? 'Syncing Phone Media…'
                 : isNativeAndroid
-                ? 'Allow & Auto-Sync All Gallery Videos'
+                ? includeAudioEnabled
+                  ? 'Allow & Auto-Sync All Videos + Audio'
+                  : 'Allow & Auto-Sync All Gallery Videos'
                 : 'Allow & Scan File Manager Folder'}
             </span>
           </button>
 
-          <div className="grid grid-cols-2 gap-2">
+          {isNativeAndroid && canUseAllFilesAccess && !hasAllFilesAccess && (
             <button
               type="button"
               disabled={isScanning}
-              onClick={onPickFilesFallback}
-              className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 border border-slate-700/80 transition-colors whitespace-nowrap"
+              onClick={onOpenAllFilesAccess}
+              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-sky-300 text-xs font-medium flex items-center justify-center gap-2 border border-sky-500/30 transition-colors"
             >
-              <FileVideo className="w-3.5 h-3.5 text-sky-400" />
-              <span>Pick Files Manually</span>
+              <HardDrive className="w-3.5 h-3.5 shrink-0" />
+              <span>Allow All Files Access (MX Deep Scan)</span>
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[42px] px-3 py-2 rounded-xl bg-transparent hover:bg-slate-800/60 text-slate-400 hover:text-slate-200 text-xs font-medium border border-slate-800 transition-colors whitespace-nowrap"
-            >
-              Not Now
-            </button>
-          </div>
+          )}
+
+          {isNativeAndroid && permissionPreviouslyDenied ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onOpenAndroidSettings}
+                className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-100 text-xs font-medium flex items-center justify-center gap-1.5 border border-slate-700/80 transition-colors whitespace-nowrap"
+              >
+                <Settings className="w-3.5 h-3.5 text-sky-400" />
+                <span>App Permissions</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[42px] px-3 py-2 rounded-xl bg-transparent hover:bg-slate-800/60 text-slate-400 hover:text-slate-200 text-xs font-medium border border-slate-800 transition-colors whitespace-nowrap"
+              >
+                Not Now
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={onPickFilesFallback}
+                className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 border border-slate-700/80 transition-colors whitespace-nowrap"
+              >
+                <FileVideo className="w-3.5 h-3.5 text-sky-400" />
+                <span>Pick Manually</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[42px] px-3 py-2 rounded-xl bg-transparent hover:bg-slate-800/60 text-slate-400 hover:text-slate-200 text-xs font-medium border border-slate-800 transition-colors whitespace-nowrap"
+              >
+                Not Now
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

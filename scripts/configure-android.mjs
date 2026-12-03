@@ -45,13 +45,13 @@ if (fs.existsSync(stringsPath)) {
 if (fs.existsSync(buildGradlePath)) {
   let gradle = fs.readFileSync(buildGradlePath, 'utf8');
   gradle = gradle
-    .replace(/versionCode\s+\d+/, 'versionCode 3')
-    .replace(/versionName\s+"[^"]+"/, 'versionName "1.0.2"');
+    .replace(/versionCode\s+\d+/, 'versionCode 4')
+    .replace(/versionName\s+"[^"]+"/, 'versionName "1.0.3"');
   fs.writeFileSync(buildGradlePath, gradle, 'utf8');
-  console.log('Updated android/app/build.gradle to versionCode 3 / versionName 1.0.2');
+  console.log('Updated android/app/build.gradle to versionCode 4 / versionName 1.0.3');
 }
 
-// 3. Add Storage & Media permissions + safe application attributes in AndroidManifest.xml
+// 3. Add Storage & Media permissions (Android 8 through Android 15 + MX-style All Files Access)
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
 
@@ -59,7 +59,9 @@ if (fs.existsSync(manifestPath)) {
     '<uses-permission android:name="android.permission.INTERNET" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />',
+    '<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />',
     '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+    '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
     '<uses-permission android:name="android.permission.WAKE_LOCK" />',
   ];
 
@@ -92,10 +94,16 @@ if (fs.existsSync(manifestPath)) {
   }
 
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log('Updated AndroidManifest.xml');
+  console.log('Updated AndroidManifest.xml with full media + storage permissions');
 }
 
-// 4. Write Native Android MediaLibraryPlugin.java (auto-scans ALL gallery/phone videos via MediaStore, and audio only when enabled)
+// 4. Write Native Android MediaLibraryPlugin.java
+//    MX-Player-style auto-scanner:
+//    - Uses getMediaStatus (never collides with Capacitor Plugin.checkPermissions!)
+//    - Requests video + audio permissions in one flow (Android 13/14/15 + Android <=12)
+//    - Supports Android 14+ READ_MEDIA_VISUAL_USER_SELECTED & Android 11+ MANAGE_EXTERNAL_STORAGE
+//    - Scans MediaStore.Video + MediaStore.Audio + MediaStore.Files + direct filesystem walk
+//    - Deduplicates and sorts newest first
 if (!fs.existsSync(androidJavaDir)) {
   fs.mkdirSync(androidJavaDir, { recursive: true });
 }
@@ -105,11 +113,14 @@ const mediaLibraryPluginJava = `package com.snplayer.app;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.ContentUris;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSArray;
@@ -122,6 +133,16 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 @CapacitorPlugin(
     name = "MediaLibrary",
@@ -133,7 +154,53 @@ import java.io.File;
 )
 public class MediaLibraryPlugin extends Plugin {
 
-    private boolean isVideoPermissionGranted() {
+    private static final String PERM_VISUAL_USER_SELECTED = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED";
+    private static final int MAX_FS_DEPTH = 8;
+    private static final int MAX_FS_FILES = 5000;
+
+    private static final Set<String> VIDEO_EXTS = new HashSet<>(Arrays.asList(
+        "mp4", "m4v", "mkv", "webm", "avi", "mov", "flv", "wmv",
+        "3gp", "3g2", "ogv", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "m3u8"
+    ));
+
+    private static final Set<String> AUDIO_EXTS = new HashSet<>(Arrays.asList(
+        "mp3", "wav", "flac", "ogg", "oga", "opus", "aac", "m4a",
+        "wma", "amr", "aiff", "aif", "caf", "mka", "weba", "mid", "midi"
+    ));
+
+    private static final Set<String> SKIP_DIRS = new HashSet<>(Arrays.asList(
+        "obb", "data", ".thumbnails", ".cache", "cache", ".trash", ".trashed",
+        "lost.dir", "system volume information", "thumbnails"
+    ));
+
+    private static class MediaRecord {
+        String key;
+        String id;
+        String title;
+        String type;
+        String format;
+        String playableUri;
+        String folder;
+        long sizeBytes;
+        long durationMs;
+        String mimeType;
+        long dateModifiedSec;
+    }
+
+    private boolean hasAllFilesAccess() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager();
+    }
+
+    private boolean hasPartialVisualPermission() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            return ContextCompat.checkSelfPermission(getContext(), PERM_VISUAL_USER_SELECTED)
+                == PackageManager.PERMISSION_GRANTED;
+        }
+        return false;
+    }
+
+    private boolean isFullVideoPermissionGranted() {
+        if (hasAllFilesAccess()) return true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             return ContextCompat.checkSelfPermission(
                 getContext(),
@@ -146,7 +213,12 @@ public class MediaLibraryPlugin extends Plugin {
         ) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean isVideoPermissionGranted() {
+        return isFullVideoPermissionGranted() || hasPartialVisualPermission();
+    }
+
     private boolean isAudioPermissionGranted() {
+        if (hasAllFilesAccess()) return true;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             return ContextCompat.checkSelfPermission(
                 getContext(),
@@ -160,20 +232,75 @@ public class MediaLibraryPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void checkPermissions(PluginCall call) {
+    public void getMediaStatus(PluginCall call) {
+        boolean allFiles = hasAllFilesAccess();
+        boolean fullVideo = isFullVideoPermissionGranted();
+        boolean partialVideo = !fullVideo && hasPartialVisualPermission();
+        boolean video = fullVideo || partialVideo;
+        boolean audio = isAudioPermissionGranted();
+
         JSObject result = new JSObject();
-        result.put("videoGranted", isVideoPermissionGranted());
-        result.put("audioGranted", isAudioPermissionGranted());
+        result.put("granted", video || audio || allFiles);
+        result.put("videoGranted", video);
+        result.put("audioGranted", audio);
+        result.put("allFilesAccess", allFiles);
+        result.put("partialVideoAccess", partialVideo);
+        result.put("sdkInt", Build.VERSION.SDK_INT);
         call.resolve(result);
     }
 
     @PluginMethod
+    public void openAllFilesAccessSettings(PluginCall call) {
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+                if (intent.resolveActivity(getContext().getPackageManager()) == null) {
+                    intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                }
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject result = new JSObject();
+            result.put("opened", true);
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Could not open All Files Access settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject result = new JSObject();
+            result.put("opened", true);
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Could not open App Settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void requestAndScan(PluginCall call) {
-        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", false));
+        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", true));
+
+        if (hasAllFilesAccess()) {
+            performMediaScan(call, includeAudio);
+            return;
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            boolean hasVideo = isVideoPermissionGranted();
+            boolean hasVideo = isFullVideoPermissionGranted();
             boolean hasAudio = isAudioPermissionGranted();
+
             if (!hasVideo && includeAudio && !hasAudio) {
                 requestPermissionForAliases(new String[]{"video", "audio"}, call, "onMediaPermissionResult");
                 return;
@@ -185,7 +312,7 @@ public class MediaLibraryPlugin extends Plugin {
                 return;
             }
         } else {
-            if (!isVideoPermissionGranted()) {
+            if (!isFullVideoPermissionGranted()) {
                 requestPermissionForAlias("storage", call, "onMediaPermissionResult");
                 return;
             }
@@ -196,29 +323,59 @@ public class MediaLibraryPlugin extends Plugin {
 
     @PermissionCallback
     private void onMediaPermissionResult(PluginCall call) {
-        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", false));
+        if (call == null) return;
+        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", true));
         performMediaScan(call, includeAudio);
     }
 
     @PluginMethod
     public void scanMedia(PluginCall call) {
-        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", false));
+        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", true));
         performMediaScan(call, includeAudio);
     }
 
     private void performMediaScan(PluginCall call, boolean includeAudio) {
-        final boolean videoGranted = isVideoPermissionGranted();
+        final boolean allFiles = hasAllFilesAccess();
+        final boolean fullVideo = isFullVideoPermissionGranted();
+        final boolean partialVideo = !fullVideo && hasPartialVisualPermission();
+        final boolean videoGranted = fullVideo || partialVideo;
         final boolean audioGranted = isAudioPermissionGranted();
+        final boolean anyGranted = videoGranted || audioGranted || allFiles;
 
         getBridge().execute(() -> {
+            Map<String, MediaRecord> videoMap = new LinkedHashMap<>();
+            Map<String, MediaRecord> audioMap = new LinkedHashMap<>();
+
+            if (videoGranted) {
+                queryMediaStoreVideos(videoMap);
+            }
+            if (includeAudio && audioGranted) {
+                queryMediaStoreAudios(audioMap);
+            }
+            if (anyGranted) {
+                // Catch MKV, AVI, TS, FLV, Opus, M4A etc. indexed only in MediaStore.Files
+                queryMediaStoreFiles(videoMap, audioMap, videoGranted, includeAudio && audioGranted);
+                // Direct filesystem walk (full device on All Files Access / Android <=12, public folders on Android 13+)
+                scanStorageFileSystem(videoMap, audioMap, videoGranted, includeAudio && audioGranted);
+            }
+
+            List<MediaRecord> videoList = new ArrayList<>(videoMap.values());
+            List<MediaRecord> audioList = new ArrayList<>(audioMap.values());
+
+            Comparator<MediaRecord> newestFirst = (a, b) -> Long.compare(b.dateModifiedSec, a.dateModifiedSec);
+            Collections.sort(videoList, newestFirst);
+            Collections.sort(audioList, newestFirst);
+
+            JSArray videos = toJsArray(videoList);
+            JSArray audios = toJsArray(audioList);
+
             JSObject result = new JSObject();
-            result.put("granted", videoGranted);
+            result.put("granted", anyGranted);
             result.put("videoGranted", videoGranted);
             result.put("audioGranted", audioGranted);
-
-            JSArray videos = videoGranted ? queryVideos() : new JSArray();
-            JSArray audios = (includeAudio && audioGranted) ? queryAudios() : new JSArray();
-
+            result.put("allFilesAccess", allFiles);
+            result.put("partialVideoAccess", partialVideo);
+            result.put("sdkInt", Build.VERSION.SDK_INT);
             result.put("videos", videos);
             result.put("audios", audios);
             result.put("totalAudioOnDevice", audios.length());
@@ -226,8 +383,25 @@ public class MediaLibraryPlugin extends Plugin {
         });
     }
 
-    private JSArray queryVideos() {
-        JSArray list = new JSArray();
+    private JSArray toJsArray(List<MediaRecord> records) {
+        JSArray arr = new JSArray();
+        for (MediaRecord r : records) {
+            JSObject item = new JSObject();
+            item.put("id", r.id);
+            item.put("title", r.title);
+            item.put("type", r.type);
+            item.put("format", r.format);
+            item.put("playableUri", r.playableUri);
+            item.put("folder", r.folder);
+            item.put("sizeBytes", r.sizeBytes);
+            item.put("durationMs", r.durationMs);
+            item.put("mimeType", r.mimeType);
+            arr.put(item);
+        }
+        return arr;
+    }
+
+    private void queryMediaStoreVideos(Map<String, MediaRecord> videoMap) {
         ContentResolver resolver = getContext().getContentResolver();
         Uri collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
 
@@ -238,14 +412,14 @@ public class MediaLibraryPlugin extends Plugin {
             MediaStore.Video.Media.SIZE,
             MediaStore.Video.Media.DURATION,
             MediaStore.Video.Media.MIME_TYPE,
-            MediaStore.Video.Media.BUCKET_DISPLAY_NAME
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.DATE_MODIFIED
         };
 
-        String selection = MediaStore.Video.Media.SIZE + " > 0";
-        String sortOrder = MediaStore.Video.Media.DATE_ADDED + " DESC";
+        String sortOrder = MediaStore.Video.Media.DATE_MODIFIED + " DESC";
 
-        try (Cursor cursor = resolver.query(collection, projection, selection, null, sortOrder)) {
-            if (cursor == null) return list;
+        try (Cursor cursor = resolver.query(collection, projection, null, null, sortOrder)) {
+            if (cursor == null) return;
             int idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID);
             int nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME);
             int dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA);
@@ -253,6 +427,7 @@ public class MediaLibraryPlugin extends Plugin {
             int durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION);
             int mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE);
             int bucketCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME);
+            int dateCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED);
 
             while (cursor.moveToNext()) {
                 long id = idCol >= 0 ? cursor.getLong(idCol) : 0;
@@ -261,39 +436,45 @@ public class MediaLibraryPlugin extends Plugin {
                 long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0;
                 long duration = durCol >= 0 ? cursor.getLong(durCol) : 0;
                 String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : "video/mp4";
-                String bucket = bucketCol >= 0 ? cursor.getString(bucketCol) : "Gallery";
+                String bucket = bucketCol >= 0 ? cursor.getString(bucketCol) : null;
+                long dateMod = dateCol >= 0 ? cursor.getLong(dateCol) : 0;
 
+                if (dataPath != null && isTrashedOrHiddenPath(dataPath)) continue;
                 if (name == null || name.isEmpty()) {
-                    if (dataPath != null && !dataPath.isEmpty()) {
-                        name = new File(dataPath).getName();
-                    } else {
-                        name = "Video_" + id + ".mp4";
-                    }
+                    name = (dataPath != null && !dataPath.isEmpty())
+                        ? new File(dataPath).getName()
+                        : ("Video_" + id + ".mp4");
                 }
+                if (name.startsWith(".")) continue;
 
                 String playableUri = resolvePlayableUri(collection, id, dataPath);
                 if (playableUri == null) continue;
 
-                JSObject item = new JSObject();
-                item.put("id", String.valueOf(id));
-                item.put("title", name);
-                item.put("type", "video");
-                item.put("format", extractExtension(name, "MP4"));
-                item.put("playableUri", playableUri);
-                item.put("folder", bucket != null && !bucket.isEmpty() ? bucket : "Gallery");
-                item.put("sizeBytes", size);
-                item.put("durationMs", duration);
-                item.put("mimeType", mime != null ? mime : "video/mp4");
-                list.put(item);
+                if (size == 0 && dataPath != null) {
+                    File f = new File(dataPath);
+                    if (f.exists()) size = f.length();
+                }
+
+                MediaRecord rec = new MediaRecord();
+                rec.key = buildDedupKey("video", dataPath, id);
+                rec.id = "ms-v-" + id;
+                rec.title = name;
+                rec.type = "video";
+                rec.format = extractExtension(name, "MP4");
+                rec.playableUri = playableUri;
+                rec.folder = resolveFolderName(bucket, dataPath, "Gallery");
+                rec.sizeBytes = size;
+                rec.durationMs = duration;
+                rec.mimeType = mime != null ? mime : "video/mp4";
+                rec.dateModifiedSec = dateMod;
+
+                videoMap.put(rec.key, rec);
             }
         } catch (Exception ignored) {
-            // Return whatever items were queried safely
         }
-        return list;
     }
 
-    private JSArray queryAudios() {
-        JSArray list = new JSArray();
+    private void queryMediaStoreAudios(Map<String, MediaRecord> audioMap) {
         ContentResolver resolver = getContext().getContentResolver();
         Uri collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
 
@@ -304,14 +485,14 @@ public class MediaLibraryPlugin extends Plugin {
             MediaStore.Audio.Media.SIZE,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE,
-            MediaStore.Audio.Media.ALBUM
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DATE_MODIFIED
         };
 
-        String selection = MediaStore.Audio.Media.SIZE + " > 0";
-        String sortOrder = MediaStore.Audio.Media.DATE_ADDED + " DESC";
+        String sortOrder = MediaStore.Audio.Media.DATE_MODIFIED + " DESC";
 
-        try (Cursor cursor = resolver.query(collection, projection, selection, null, sortOrder)) {
-            if (cursor == null) return list;
+        try (Cursor cursor = resolver.query(collection, projection, null, null, sortOrder)) {
+            if (cursor == null) return;
             int idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID);
             int nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME);
             int dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA);
@@ -319,6 +500,7 @@ public class MediaLibraryPlugin extends Plugin {
             int durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION);
             int mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE);
             int albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM);
+            int dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED);
 
             while (cursor.moveToNext()) {
                 long id = idCol >= 0 ? cursor.getLong(idCol) : 0;
@@ -327,35 +509,273 @@ public class MediaLibraryPlugin extends Plugin {
                 long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0;
                 long duration = durCol >= 0 ? cursor.getLong(durCol) : 0;
                 String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : "audio/mpeg";
-                String album = albumCol >= 0 ? cursor.getString(albumCol) : "Music";
+                String album = albumCol >= 0 ? cursor.getString(albumCol) : null;
+                long dateMod = dateCol >= 0 ? cursor.getLong(dateCol) : 0;
 
+                if (dataPath != null && isTrashedOrHiddenPath(dataPath)) continue;
                 if (name == null || name.isEmpty()) {
-                    if (dataPath != null && !dataPath.isEmpty()) {
-                        name = new File(dataPath).getName();
-                    } else {
-                        name = "Audio_" + id + ".mp3";
-                    }
+                    name = (dataPath != null && !dataPath.isEmpty())
+                        ? new File(dataPath).getName()
+                        : ("Audio_" + id + ".mp3");
                 }
+                if (name.startsWith(".")) continue;
+                if (size > 0 && size < 4096) continue; // Skip tiny system click/tick sounds
 
                 String playableUri = resolvePlayableUri(collection, id, dataPath);
                 if (playableUri == null) continue;
 
-                JSObject item = new JSObject();
-                item.put("id", String.valueOf(id));
-                item.put("title", name);
-                item.put("type", "audio");
-                item.put("format", extractExtension(name, "MP3"));
-                item.put("playableUri", playableUri);
-                item.put("folder", album != null && !album.isEmpty() ? album : "Audio");
-                item.put("sizeBytes", size);
-                item.put("durationMs", duration);
-                item.put("mimeType", mime != null ? mime : "audio/mpeg");
-                list.put(item);
+                if (size == 0 && dataPath != null) {
+                    File f = new File(dataPath);
+                    if (f.exists()) size = f.length();
+                }
+
+                MediaRecord rec = new MediaRecord();
+                rec.key = buildDedupKey("audio", dataPath, id);
+                rec.id = "ms-a-" + id;
+                rec.title = name;
+                rec.type = "audio";
+                rec.format = extractExtension(name, "MP3");
+                rec.playableUri = playableUri;
+                rec.folder = resolveFolderName(null, dataPath, (album != null && !album.isEmpty()) ? album : "Music");
+                rec.sizeBytes = size;
+                rec.durationMs = duration;
+                rec.mimeType = mime != null ? mime : "audio/mpeg";
+                rec.dateModifiedSec = dateMod;
+
+                audioMap.put(rec.key, rec);
             }
         } catch (Exception ignored) {
-            // Return whatever items were queried safely
         }
-        return list;
+    }
+
+    private void queryMediaStoreFiles(
+        Map<String, MediaRecord> videoMap,
+        Map<String, MediaRecord> audioMap,
+        boolean wantVideo,
+        boolean wantAudio
+    ) {
+        ContentResolver resolver = getContext().getContentResolver();
+        Uri collection = MediaStore.Files.getContentUri("external");
+
+        String[] projection = new String[] {
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.DATA,
+            MediaStore.Files.FileColumns.SIZE,
+            MediaStore.Files.FileColumns.MIME_TYPE,
+            MediaStore.Files.FileColumns.DATE_MODIFIED
+        };
+
+        String sortOrder = MediaStore.Files.FileColumns.DATE_MODIFIED + " DESC";
+
+        try (Cursor cursor = resolver.query(collection, projection, null, null, sortOrder)) {
+            if (cursor == null) return;
+            int idCol = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID);
+            int nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME);
+            int dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA);
+            int sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE);
+            int mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE);
+            int dateCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED);
+
+            while (cursor.moveToNext()) {
+                String dataPath = dataCol >= 0 ? cursor.getString(dataCol) : null;
+                String name = nameCol >= 0 ? cursor.getString(nameCol) : null;
+                String mime = mimeCol >= 0 ? cursor.getString(mimeCol) : null;
+
+                if (dataPath != null && isTrashedOrHiddenPath(dataPath)) continue;
+                if ((name == null || name.isEmpty()) && dataPath != null && !dataPath.isEmpty()) {
+                    name = new File(dataPath).getName();
+                }
+                if (name == null || name.isEmpty() || name.startsWith(".")) continue;
+
+                String ext = extractExtension(name, "").toLowerCase(Locale.ROOT);
+                boolean isVid = VIDEO_EXTS.contains(ext) || (mime != null && mime.startsWith("video/"));
+                boolean isAud = !isVid && (AUDIO_EXTS.contains(ext) || (mime != null && mime.startsWith("audio/")));
+
+                if (isVid && !wantVideo) continue;
+                if (isAud && !wantAudio) continue;
+                if (!isVid && !isAud) continue;
+
+                long id = idCol >= 0 ? cursor.getLong(idCol) : 0;
+                long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0;
+                long dateMod = dateCol >= 0 ? cursor.getLong(dateCol) : 0;
+
+                if (isAud && size > 0 && size < 4096) continue;
+
+                String type = isVid ? "video" : "audio";
+                String key = buildDedupKey(type, dataPath, id);
+                Map<String, MediaRecord> targetMap = isVid ? videoMap : audioMap;
+                if (targetMap.containsKey(key)) continue;
+
+                Uri itemCollection = isVid
+                    ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                String playableUri = resolvePlayableUri(itemCollection, id, dataPath);
+                if (playableUri == null) continue;
+
+                MediaRecord rec = new MediaRecord();
+                rec.key = key;
+                rec.id = "ms-f-" + id;
+                rec.title = name;
+                rec.type = type;
+                rec.format = ext.isEmpty() ? (isVid ? "VIDEO" : "AUDIO") : ext.toUpperCase(Locale.ROOT);
+                rec.playableUri = playableUri;
+                rec.folder = resolveFolderName(null, dataPath, isVid ? "Phone Storage" : "Audio");
+                rec.sizeBytes = size;
+                rec.durationMs = 0;
+                rec.mimeType = mime != null ? mime : (isVid ? "video/mp4" : "audio/mpeg");
+                rec.dateModifiedSec = dateMod;
+
+                targetMap.put(key, rec);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void scanStorageFileSystem(
+        Map<String, MediaRecord> videoMap,
+        Map<String, MediaRecord> audioMap,
+        boolean wantVideo,
+        boolean wantAudio
+    ) {
+        List<File> roots = collectStorageRoots();
+        int[] counter = new int[] { 0 };
+        for (File root : roots) {
+            if (root != null && root.exists() && root.isDirectory() && root.canRead()) {
+                walkDirectory(root, 0, counter, videoMap, audioMap, wantVideo, wantAudio);
+            }
+        }
+    }
+
+    private List<File> collectStorageRoots() {
+        List<File> roots = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+
+        File primary = Environment.getExternalStorageDirectory();
+        if (primary != null && primary.exists()) {
+            seen.add(primary.getAbsolutePath());
+            roots.add(primary);
+        }
+
+        // Also detect removable SD cards via getExternalFilesDirs
+        try {
+            File[] extDirs = getContext().getExternalFilesDirs(null);
+            if (extDirs != null) {
+                for (File dir : extDirs) {
+                    if (dir == null) continue;
+                    String abs = dir.getAbsolutePath();
+                    int idx = abs.indexOf("/Android/data");
+                    if (idx > 0) {
+                        File volRoot = new File(abs.substring(0, idx));
+                        if (volRoot.exists() && volRoot.canRead() && seen.add(volRoot.getAbsolutePath())) {
+                            roots.add(volRoot);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        return roots;
+    }
+
+    private void walkDirectory(
+        File dir,
+        int depth,
+        int[] counter,
+        Map<String, MediaRecord> videoMap,
+        Map<String, MediaRecord> audioMap,
+        boolean wantVideo,
+        boolean wantAudio
+    ) {
+        if (depth > MAX_FS_DEPTH || counter[0] >= MAX_FS_FILES) return;
+
+        File[] children;
+        try {
+            children = dir.listFiles();
+        } catch (Exception e) {
+            return;
+        }
+        if (children == null) return;
+
+        for (File child : children) {
+            if (counter[0] >= MAX_FS_FILES) return;
+            String name = child.getName();
+            if (name == null || name.isEmpty() || name.startsWith(".")) continue;
+
+            if (child.isDirectory()) {
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (SKIP_DIRS.contains(lower)) continue;
+                walkDirectory(child, depth + 1, counter, videoMap, audioMap, wantVideo, wantAudio);
+            } else if (child.isFile() && child.canRead()) {
+                String ext = extractExtension(name, "").toLowerCase(Locale.ROOT);
+                boolean isVid = VIDEO_EXTS.contains(ext);
+                boolean isAud = !isVid && AUDIO_EXTS.contains(ext);
+                if (isVid && !wantVideo) continue;
+                if (isAud && !wantAudio) continue;
+                if (!isVid && !isAud) continue;
+
+                long size = child.length();
+                if (size <= 0) continue;
+                if (isAud && size < 4096) continue;
+
+                String path = child.getAbsolutePath();
+                String type = isVid ? "video" : "audio";
+                String key = buildDedupKey(type, path, Math.abs(path.hashCode()));
+                Map<String, MediaRecord> targetMap = isVid ? videoMap : audioMap;
+                if (targetMap.containsKey(key)) continue;
+
+                counter[0]++;
+                File parent = child.getParentFile();
+                String folderName = (parent != null && parent.getName() != null && !parent.getName().isEmpty())
+                    ? parent.getName()
+                    : "Phone Storage";
+
+                MediaRecord rec = new MediaRecord();
+                rec.key = key;
+                rec.id = "fs-" + type.charAt(0) + "-" + Integer.toHexString(path.hashCode()) + "-" + size;
+                rec.title = name;
+                rec.type = type;
+                rec.format = ext.toUpperCase(Locale.ROOT);
+                rec.playableUri = Uri.fromFile(child).toString();
+                rec.folder = folderName;
+                rec.sizeBytes = size;
+                rec.durationMs = 0;
+                rec.mimeType = isVid ? ("video/" + ext) : ("audio/" + ext);
+                rec.dateModifiedSec = child.lastModified() / 1000L;
+
+                targetMap.put(key, rec);
+            }
+        }
+    }
+
+    private boolean isTrashedOrHiddenPath(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        return lower.contains("/.trash")
+            || lower.contains("/.thumbnails")
+            || lower.contains("/.cache/")
+            || lower.contains("/android/data/")
+            || lower.contains("/android/obb/");
+    }
+
+    private String buildDedupKey(String type, String dataPath, long id) {
+        if (dataPath != null && !dataPath.isEmpty()) {
+            return type + ":" + dataPath.trim().toLowerCase(Locale.ROOT);
+        }
+        return type + ":id:" + id;
+    }
+
+    private String resolveFolderName(String bucket, String dataPath, String fallback) {
+        if (bucket != null && !bucket.trim().isEmpty()) {
+            return bucket.trim();
+        }
+        if (dataPath != null && !dataPath.isEmpty()) {
+            File parent = new File(dataPath).getParentFile();
+            if (parent != null && parent.getName() != null && !parent.getName().isEmpty()) {
+                return parent.getName();
+            }
+        }
+        return fallback;
     }
 
     private String resolvePlayableUri(Uri collection, long id, String dataPath) {
@@ -365,13 +785,16 @@ public class MediaLibraryPlugin extends Plugin {
                 return Uri.fromFile(f).toString();
             }
         }
-        return ContentUris.withAppendedId(collection, id).toString();
+        if (id > 0) {
+            return ContentUris.withAppendedId(collection, id).toString();
+        }
+        return null;
     }
 
     private String extractExtension(String filename, String fallback) {
         int dot = filename.lastIndexOf('.');
         if (dot > 0 && dot < filename.length() - 1) {
-            return filename.substring(dot + 1).toUpperCase();
+            return filename.substring(dot + 1).toUpperCase(Locale.ROOT);
         }
         return fallback;
     }
@@ -379,7 +802,7 @@ public class MediaLibraryPlugin extends Plugin {
 `;
 
 fs.writeFileSync(path.join(androidJavaDir, 'MediaLibraryPlugin.java'), mediaLibraryPluginJava, 'utf8');
-console.log('Created native MediaLibraryPlugin.java');
+console.log('Created native MX-style MediaLibraryPlugin.java');
 
 // 5. Register MediaLibraryPlugin in MainActivity.java
 const mainActivityJava = `package com.snplayer.app;

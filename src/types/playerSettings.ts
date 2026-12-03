@@ -180,7 +180,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
     loopTrack: false,
   },
   library: {
-    includeAudioFromFileManager: false,
+    includeAudioFromFileManager: true,
   },
 };
 
@@ -215,7 +215,7 @@ export const DEFAULT_DEMO_AUDIO_TRACK: MediaTrack = {
   mimeType: 'audio/mpeg',
 };
 
-const SETTINGS_STORAGE_KEY = 'sn_player_settings_v2';
+const SETTINGS_STORAGE_KEY = 'sn_player_settings_v3';
 
 export function loadSavedSettings(): PlayerSettings {
   try {

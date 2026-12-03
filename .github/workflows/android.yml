@@ -89,23 +89,24 @@ jobs:
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.2-debug
-          name: Sn Player v1.0.2 (Debug APK)
+          tag_name: v1.0.3-debug
+          name: Sn Player v1.0.3 (Debug APK)
           body: |
-            ## Sn Player v1.0.2 Android APK (Debug Build)
+            ## Sn Player v1.0.3 Android APK (Debug Build)
 
             - **App Name:** Sn Player
             - **Package ID:** `com.snplayer.app`
             - **What's New:**
-              - Automatic Android MediaStore Gallery & Storage Video Sync (lists all phone videos automatically after granting permission — no manual one-by-one selection).
-              - Audio files stay hidden until you turn ON "Import Audio from File Manager" in Settings.
-              - Fixed Android Adaptive + Legacy App Icon & Splash Screen with your exact Sn Player logo.
+              - Fixed Android auto-sync permission bug (`getMediaStatus` no longer collides with Capacitor's built-in permission method).
+              - MX-Player-style one-tap permission & automatic sync for ALL phone Videos AND Audio files (MediaStore Video + Audio + Files + direct storage scan + SD card support).
+              - Added Folder filter chips (`All Folders`, `Camera`, `Download`, `WhatsApp Video`, `Music`, etc.) and optional 1-tap "All Files Access (MX Deep Scan)" for Android 11+.
+              - Smooth local playback fix for Capacitor Android WebView URLs + custom Sn Player icon & splash screen.
             - **Build Type:** Debug APK (ready to install for personal testing)
 
             ### How to Install on Android Phone
             1. Download **SnPlayer-debug.apk** from the Assets list below.
-            2. Open the downloaded file from your browser or File Manager to update/install.
-            3. If Android asks for permission to install unknown apps, allow it only for your browser/file manager.
+            2. If an older debug build is installed and Android warns of a package conflict, uninstall the older `Sn Player` first.
+            3. Open the downloaded APK from your browser or File Manager and allow "Install unknown apps" only for that trusted app.
           files: release-output/SnPlayer-debug.apk
           prerelease: true
           make_latest: true

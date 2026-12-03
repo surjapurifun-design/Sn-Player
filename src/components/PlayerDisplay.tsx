@@ -148,8 +148,13 @@ export const PlayerDisplay: React.FC<PlayerDisplayProps> = ({
     setCurrentTime(0);
     setDuration(0);
 
-    const isBlob = track.url.startsWith('blob:');
-    if (isBlob) {
+    const isLocalOrSameOrigin =
+      track.url.startsWith('blob:') ||
+      track.url.startsWith('/') ||
+      track.url.includes('/_capacitor_file_/') ||
+      track.url.includes('/_capacitor_content_/') ||
+      (typeof window !== 'undefined' && track.url.startsWith(window.location.origin));
+    if (isLocalOrSameOrigin) {
       media.removeAttribute('crossorigin');
     } else {
       media.crossOrigin = 'anonymous';

@@ -28,8 +28,11 @@ import {
   supportsNativeDirectoryPicker,
 } from './lib/fileManagerScanner';
 import {
-  checkNativeMediaPermission,
+  NativeSyncResult,
+  getNativeMediaStatus,
   isNativeAndroidApp,
+  openNativeAllFilesAccess,
+  openNativeAppSettings,
   requestAndSyncNativeMedia,
   syncNativeMediaSilent,
 } from './lib/nativeMediaLibrary';
@@ -39,7 +42,12 @@ export default function App() {
 
   const [fileManagerVideos, setFileManagerVideos] = useState<MediaTrack[]>([]);
   const [fileManagerAudios, setFileManagerAudios] = useState<MediaTrack[]>([]);
+  const [hasSyncedNativeOnce, setHasSyncedNativeOnce] = useState(false);
   const [scannedFolderName, setScannedFolderName] = useState<string | null>(null);
+  const [hasAllFilesAccess, setHasAllFilesAccess] = useState(false);
+  const [canUseAllFilesAccess, setCanUseAllFilesAccess] = useState(false);
+  const [partialVideoAccess, setPartialVideoAccess] = useState(false);
+  const [permissionPreviouslyDenied, setPermissionPreviouslyDenied] = useState(false);
 
   const [currentTrackId, setCurrentTrackId] = useState<string>(DEFAULT_VIDEO_PLAYLIST[0].id);
   const [autoPlayTrigger, setAutoPlayTrigger] = useState(0);
@@ -57,6 +65,7 @@ export default function App() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const hasAutoSyncedOnceRef = useRef(false);
+  const pendingExternalSettingsReturnRef = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -64,20 +73,31 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Visible playlist enforces the strict Audio File Manager rule:
-  // Audio files only appear when settings.library.includeAudioFromFileManager is ON.
+  // Visible playlist:
+  // Once native Android phone media has synced, show real phone videos & audio (no demo fallback clutter if real files exist).
   const playlist = useMemo<MediaTrack[]>(() => {
-    const videos =
-      fileManagerVideos.length > 0 ? fileManagerVideos : DEFAULT_VIDEO_PLAYLIST;
+    const hasRealMedia = fileManagerVideos.length > 0 || fileManagerAudios.length > 0;
+    const videos = hasRealMedia ? fileManagerVideos : DEFAULT_VIDEO_PLAYLIST;
 
     if (!settings.library.includeAudioFromFileManager) {
-      return videos;
+      return videos.length > 0 ? videos : DEFAULT_VIDEO_PLAYLIST;
     }
 
-    const audios =
-      fileManagerAudios.length > 0 ? fileManagerAudios : [DEFAULT_DEMO_AUDIO_TRACK];
-    return [...videos, ...audios];
-  }, [fileManagerVideos, fileManagerAudios, settings.library.includeAudioFromFileManager]);
+    if (hasRealMedia) {
+      return [...fileManagerVideos, ...fileManagerAudios];
+    }
+
+    if (hasSyncedNativeOnce) {
+      return [...DEFAULT_VIDEO_PLAYLIST, DEFAULT_DEMO_AUDIO_TRACK];
+    }
+
+    return [...videos, DEFAULT_DEMO_AUDIO_TRACK];
+  }, [
+    fileManagerVideos,
+    fileManagerAudios,
+    hasSyncedNativeOnce,
+    settings.library.includeAudioFromFileManager,
+  ]);
 
   const currentIndex = useMemo(() => {
     const idx = playlist.findIndex((t) => t.id === currentTrackId);
@@ -99,42 +119,51 @@ export default function App() {
     }
     hudTimerRef.current = window.setTimeout(() => {
       setHudMessage(null);
-    }, 2200);
+    }, 2600);
   }, []);
 
-  // Apply Native Android MediaStore Auto-Sync Result
+  // Apply Native Android MX-Style Auto-Sync Result
   const applyNativeSyncResult = useCallback(
     (
-      videos: MediaTrack[],
-      audios: MediaTrack[],
+      res: NativeSyncResult,
       options: { openPlaylist?: boolean; silent?: boolean; autoSelectFirst?: boolean } = {}
     ) => {
+      const { videos, audios } = res;
+      setHasSyncedNativeOnce(true);
+      setHasAllFilesAccess(res.allFilesAccess);
+      setCanUseAllFilesAccess(res.sdkInt >= 30);
+      setPartialVideoAccess(res.partialVideoAccess);
+      setPermissionPreviouslyDenied(false);
+
       setFileManagerVideos(videos);
       if (settingsRef.current.library.includeAudioFromFileManager) {
         setFileManagerAudios(audios);
       } else {
         setFileManagerAudios([]);
       }
-      setScannedFolderName('Phone Gallery & Storage');
+      setScannedFolderName(
+        res.allFilesAccess ? 'All Device Storage' : 'Phone Gallery & Storage'
+      );
 
-      if (options.autoSelectFirst && videos.length > 0) {
+      if (options.autoSelectFirst && (videos.length > 0 || audios.length > 0)) {
+        const firstReal = videos[0] ?? audios[0];
         setCurrentTrackId((prev) => {
           const stillExists =
             videos.some((v) => v.id === prev) || audios.some((a) => a.id === prev);
-          return stillExists ? prev : videos[0].id;
+          return stillExists ? prev : firstReal.id;
         });
       }
 
       if (!options.silent) {
         if (videos.length === 0 && audios.length === 0) {
-          showHud('No videos found in phone gallery yet');
+          showHud('No media found yet — try All Files Access for deep scan');
         } else if (
           settingsRef.current.library.includeAudioFromFileManager &&
           audios.length > 0
         ) {
           showHud(`Synced ${videos.length} videos & ${audios.length} audio files`);
         } else {
-          showHud(`Auto-synced ${videos.length} gallery videos`);
+          showHud(`Auto-synced ${videos.length} phone videos`);
         }
       }
 
@@ -145,16 +174,20 @@ export default function App() {
     [showHud]
   );
 
-  // Automatic Gallery Sync on Launch + App Resume (inside Native Android APK)
+  // Automatic Gallery + File Manager Sync on Launch AND on App Resume (inside Native Android APK)
   useEffect(() => {
     if (!nativeAndroid) return;
     let cancelled = false;
 
     const runInitialAutoSync = async () => {
-      const perm = await checkNativeMediaPermission();
-      if (cancelled || !perm) return;
+      const status = await getNativeMediaStatus();
+      if (cancelled || !status) return;
 
-      if (perm.videoGranted) {
+      setHasAllFilesAccess(status.allFilesAccess);
+      setCanUseAllFilesAccess(status.sdkInt >= 30);
+      setPartialVideoAccess(status.partialVideoAccess);
+
+      if (status.granted) {
         setIsScanning(true);
         const res = await syncNativeMediaSilent(
           settingsRef.current.library.includeAudioFromFileManager
@@ -163,13 +196,13 @@ export default function App() {
         setIsScanning(false);
         if (res && res.granted) {
           hasAutoSyncedOnceRef.current = true;
-          applyNativeSyncResult(res.videos, res.audios, {
+          applyNativeSyncResult(res, {
             silent: false,
             autoSelectFirst: true,
           });
         }
       } else if (!hasAutoSyncedOnceRef.current) {
-        // First time on Android APK without storage permission: prompt clearly to auto-sync all gallery videos
+        // First time without storage permission: prompt clearly to allow once and auto-sync all videos & audio
         hasAutoSyncedOnceRef.current = true;
         setIsPermissionModalOpen(true);
       }
@@ -177,26 +210,46 @@ export default function App() {
 
     runInitialAutoSync();
 
-    // Auto-refresh gallery videos whenever user returns to Sn Player from Camera / Downloads / File Manager
-    const onVisibilityChange = async () => {
-      if (document.visibilityState !== 'visible') return;
-      const perm = await checkNativeMediaPermission();
-      if (!perm?.videoGranted) return;
+    const runResumeAutoSync = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const status = await getNativeMediaStatus();
+      if (!status) return;
+
+      setHasAllFilesAccess(status.allFilesAccess);
+      setCanUseAllFilesAccess(status.sdkInt >= 30);
+      setPartialVideoAccess(status.partialVideoAccess);
+
+      if (!status.granted) return;
+
+      const cameFromSettings = pendingExternalSettingsReturnRef.current;
+      pendingExternalSettingsReturnRef.current = false;
+
+      if (cameFromSettings) {
+        setIsPermissionModalOpen(false);
+        setIsScanning(true);
+      }
+
       const res = await syncNativeMediaSilent(
         settingsRef.current.library.includeAudioFromFileManager
       );
+      if (cameFromSettings) {
+        setIsScanning(false);
+      }
       if (res && res.granted) {
-        applyNativeSyncResult(res.videos, res.audios, {
-          silent: true,
-          autoSelectFirst: false,
+        applyNativeSyncResult(res, {
+          silent: !cameFromSettings,
+          openPlaylist: cameFromSettings,
+          autoSelectFirst: cameFromSettings,
         });
       }
     };
 
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('visibilitychange', runResumeAutoSync);
+    window.addEventListener('focus', runResumeAutoSync);
     return () => {
       cancelled = true;
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('visibilitychange', runResumeAutoSync);
+      window.removeEventListener('focus', runResumeAutoSync);
     };
   }, [nativeAndroid, applyNativeSyncResult]);
 
@@ -272,7 +325,7 @@ export default function App() {
     [settings.library.includeAudioFromFileManager, showHud]
   );
 
-  // Add manually picked or dropped files (respects the Audio File Manager condition!)
+  // Add manually picked or dropped files
   const handleAddFiles = useCallback(
     (files: FileList | File[]) => {
       const { videos, audios } = scanFileList(files, 'manual');
@@ -313,7 +366,7 @@ export default function App() {
     [settings.library.includeAudioFromFileManager, showHud]
   );
 
-  // Permission-gated scan trigger (Native Android MediaStore Auto-Sync OR Browser Folder Scan)
+  // One-tap permission & auto-sync (Native Android MediaStore + Filesystem OR Browser Folder Scan)
   const handleGrantFolderScan = useCallback(async () => {
     if (nativeAndroid) {
       setIsScanning(true);
@@ -321,16 +374,18 @@ export default function App() {
         settingsRef.current.library.includeAudioFromFileManager
       );
       setIsScanning(false);
-      setIsPermissionModalOpen(false);
 
       if (res && res.granted) {
-        applyNativeSyncResult(res.videos, res.audios, {
+        setIsPermissionModalOpen(false);
+        applyNativeSyncResult(res, {
           openPlaylist: true,
           silent: false,
           autoSelectFirst: true,
         });
       } else {
-        showHud('Permission denied — allow Media access in Android Settings');
+        setPermissionPreviouslyDenied(true);
+        setIsPermissionModalOpen(true);
+        showHud('Tap "App Permissions" or "All Files Access" to enable auto-sync');
       }
       return;
     }
@@ -358,18 +413,53 @@ export default function App() {
     folderInputRef.current?.click();
   }, [nativeAndroid, applyNativeSyncResult, applyFolderScanResult, showHud]);
 
-  // Direct button click for "Sync Storage" / "Auto-Sync All Gallery Videos"
+  const handleOpenAllFilesAccess = useCallback(async () => {
+    pendingExternalSettingsReturnRef.current = true;
+    const opened = await openNativeAllFilesAccess();
+    if (!opened) {
+      pendingExternalSettingsReturnRef.current = false;
+      showHud('Could not open All Files Access settings');
+    } else {
+      showHud('Enable "Allow access to manage all files", then come back');
+    }
+  }, [showHud]);
+
+  const handleOpenAndroidSettings = useCallback(async () => {
+    pendingExternalSettingsReturnRef.current = true;
+    const opened = await openNativeAppSettings();
+    if (!opened) {
+      pendingExternalSettingsReturnRef.current = false;
+      showHud('Could not open Android App Settings');
+    }
+  }, [showHud]);
+
+  // Direct button click for "Sync Media" / "Refresh All Phone Videos & Audio"
   const handleTriggerStorageSync = useCallback(async () => {
     if (nativeAndroid) {
-      const perm = await checkNativeMediaPermission();
-      if (perm?.videoGranted) {
+      const status = await getNativeMediaStatus();
+      if (status) {
+        setHasAllFilesAccess(status.allFilesAccess);
+        setCanUseAllFilesAccess(status.sdkInt >= 30);
+        setPartialVideoAccess(status.partialVideoAccess);
+      }
+
+      if (status?.granted) {
+        // If audio is enabled but audio permission wasn't granted yet, ask cleanly once
+        const needAudioPrompt =
+          settingsRef.current.library.includeAudioFromFileManager &&
+          !status.audioGranted &&
+          !status.allFilesAccess;
+
         setIsScanning(true);
-        const res = await syncNativeMediaSilent(
-          settingsRef.current.library.includeAudioFromFileManager
-        );
+        const res = needAudioPrompt
+          ? await requestAndSyncNativeMedia(true)
+          : await syncNativeMediaSilent(
+              settingsRef.current.library.includeAudioFromFileManager
+            );
         setIsScanning(false);
+
         if (res && res.granted) {
-          applyNativeSyncResult(res.videos, res.audios, {
+          applyNativeSyncResult(res, {
             openPlaylist: true,
             silent: false,
             autoSelectFirst: true,
@@ -483,7 +573,7 @@ export default function App() {
           setIsScanning(true);
           const res = await requestAndSyncNativeMedia(true);
           setIsScanning(false);
-          if (res && res.audioGranted) {
+          if (res && (res.audioGranted || res.allFilesAccess)) {
             setFileManagerVideos(res.videos);
             setFileManagerAudios(res.audios);
             showHud(`Audio ON — Synced ${res.audios.length} phone audio files`);
@@ -492,7 +582,7 @@ export default function App() {
           }
         } else {
           setFileManagerAudios([]);
-          showHud('Audio Import OFF — Videos Only');
+          showHud('Audio Sync OFF — Videos Only');
         }
         return;
       }
@@ -603,7 +693,7 @@ export default function App() {
               isPlaylistOpen ? 'text-sky-400' : 'hover:text-slate-100'
             }`}
           >
-            Playlist ({playlist.length})
+            Library ({playlist.length})
           </button>
           <button
             type="button"
@@ -638,7 +728,7 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Zone 3: Single Primary Action (Auto-Sync Gallery / Scan Storage) */}
+        {/* Zone 3: Single Primary Action (Auto-Sync Phone Media) */}
         <div className="flex items-center shrink-0">
           <button
             type="button"
@@ -651,7 +741,7 @@ export default function App() {
             ) : (
               <FolderOpen className="w-3.5 h-3.5" />
             )}
-            <span>{isScanning ? 'Syncing…' : nativeAndroid ? 'Sync Videos' : 'Scan Storage'}</span>
+            <span>{isScanning ? 'Syncing…' : nativeAndroid ? 'Sync Media' : 'Scan Storage'}</span>
           </button>
         </div>
       </header>
@@ -707,7 +797,7 @@ export default function App() {
             )}
           </div>
 
-          {/* Mobile Quick Triggers for Separate Playlist & Settings Drawers */}
+          {/* Mobile Quick Triggers for Separate Library & Settings Drawers */}
           <div className="flex items-center gap-2 md:hidden shrink-0">
             <button
               type="button"
@@ -718,7 +808,7 @@ export default function App() {
               className="min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap"
             >
               <ListMusic className="w-3.5 h-3.5 text-sky-400" />
-              <span>Playlist ({playlist.length})</span>
+              <span>Library ({playlist.length})</span>
             </button>
             <button
               type="button"
@@ -738,9 +828,14 @@ export default function App() {
         onClose={() => setIsPermissionModalOpen(false)}
         isNativeAndroid={nativeAndroid}
         includeAudioEnabled={settings.library.includeAudioFromFileManager}
+        permissionPreviouslyDenied={permissionPreviouslyDenied}
+        hasAllFilesAccess={hasAllFilesAccess}
+        canUseAllFilesAccess={canUseAllFilesAccess}
         isScanning={isScanning}
         scannedCount={scannedCount}
         onGrantFolderScan={handleGrantFolderScan}
+        onOpenAllFilesAccess={handleOpenAllFilesAccess}
+        onOpenAndroidSettings={handleOpenAndroidSettings}
         onPickFilesFallback={handlePickFilesFallback}
         onOpenSettings={() => openSettingsAt('audio')}
       />
@@ -773,6 +868,9 @@ export default function App() {
         currentIndex={currentIndex}
         scannedFolderName={scannedFolderName}
         isNativeAndroid={nativeAndroid}
+        hasAllFilesAccess={hasAllFilesAccess}
+        canUseAllFilesAccess={canUseAllFilesAccess}
+        partialVideoAccess={partialVideoAccess}
         isSyncing={isScanning}
         includeAudioFromFileManager={settings.library.includeAudioFromFileManager}
         hiddenAudioCount={
@@ -780,6 +878,8 @@ export default function App() {
         }
         onSelectTrack={handleSelectTrack}
         onRequestStorageScan={handleTriggerStorageSync}
+        onOpenAllFilesAccess={handleOpenAllFilesAccess}
+        onOpenAndroidSettings={handleOpenAndroidSettings}
         onAddFiles={handleAddFiles}
         onRemoveTrack={handleRemoveTrack}
         onOpenAudioSettings={() => openSettingsAt('audio')}

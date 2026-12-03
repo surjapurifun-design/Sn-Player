@@ -1,9 +1,11 @@
 import { MediaTrack } from '../types/playerSettings';
 
 interface CapacitorPluginBridge {
-  checkPermissions?: (opts?: { includeAudio?: boolean }) => Promise<NativePermissionResult>;
+  getMediaStatus?: (opts?: Record<string, unknown>) => Promise<NativePermissionStatus>;
   requestAndScan?: (opts: { includeAudio: boolean }) => Promise<NativeScanResponse>;
   scanMedia?: (opts: { includeAudio: boolean }) => Promise<NativeScanResponse>;
+  openAllFilesAccessSettings?: (opts?: Record<string, unknown>) => Promise<{ opened: boolean }>;
+  openAppSettings?: (opts?: Record<string, unknown>) => Promise<{ opened: boolean }>;
 }
 
 interface CapacitorGlobal {
@@ -21,9 +23,13 @@ interface CapacitorGlobal {
   };
 }
 
-export interface NativePermissionResult {
+export interface NativePermissionStatus {
+  granted: boolean;
   videoGranted: boolean;
   audioGranted: boolean;
+  allFilesAccess: boolean;
+  partialVideoAccess: boolean;
+  sdkInt: number;
 }
 
 interface NativeMediaItem {
@@ -42,6 +48,9 @@ export interface NativeScanResponse {
   granted: boolean;
   videoGranted: boolean;
   audioGranted: boolean;
+  allFilesAccess?: boolean;
+  partialVideoAccess?: boolean;
+  sdkInt?: number;
   videos: NativeMediaItem[];
   audios: NativeMediaItem[];
   totalAudioOnDevice?: number;
@@ -51,6 +60,9 @@ export interface NativeSyncResult {
   granted: boolean;
   videoGranted: boolean;
   audioGranted: boolean;
+  allFilesAccess: boolean;
+  partialVideoAccess: boolean;
+  sdkInt: number;
   videos: MediaTrack[];
   audios: MediaTrack[];
   totalAudioOnDevice: number;
@@ -72,21 +84,26 @@ export function isNativeAndroidApp(): boolean {
 }
 
 async function invokeNativePlugin<T>(
-  method: 'checkPermissions' | 'requestAndScan' | 'scanMedia',
+  method:
+    | 'getMediaStatus'
+    | 'requestAndScan'
+    | 'scanMedia'
+    | 'openAllFilesAccessSettings'
+    | 'openAppSettings',
   options: Record<string, unknown> = {}
 ): Promise<T | null> {
   const cap = getCapacitor();
   if (!cap) return null;
+
+  if (typeof cap.nativePromise === 'function') {
+    return await cap.nativePromise<T>('MediaLibrary', method, options);
+  }
 
   const plugin = cap.Plugins?.MediaLibrary;
   if (plugin && typeof plugin[method] === 'function') {
     return (await (plugin[method] as (opts: Record<string, unknown>) => Promise<T>)(
       options
     )) as T;
-  }
-
-  if (typeof cap.nativePromise === 'function') {
-    return await cap.nativePromise<T>('MediaLibrary', method, options);
   }
 
   return null;
@@ -110,7 +127,7 @@ function convertNativeItems(items: NativeMediaItem[] | undefined): MediaTrack[] 
         format: (item.format || (item.type === 'video' ? 'VIDEO' : 'AUDIO')).toUpperCase(),
         url,
         source: 'file-manager',
-        isLocal: false, // Managed by Android MediaStore (never revokeObjectURL)
+        isLocal: false, // Managed by Android MediaStore / filesystem (never revokeObjectURL)
         folderPath: item.folder || 'Phone Storage',
         sizeBytes: item.sizeBytes || 0,
         durationMs: item.durationMs || 0,
@@ -119,10 +136,39 @@ function convertNativeItems(items: NativeMediaItem[] | undefined): MediaTrack[] 
     });
 }
 
-export async function checkNativeMediaPermission(): Promise<NativePermissionResult | null> {
+function toSyncResult(res: NativeScanResponse): NativeSyncResult {
+  const videoGranted = Boolean(res.videoGranted);
+  const audioGranted = Boolean(res.audioGranted);
+  const allFilesAccess = Boolean(res.allFilesAccess);
+  return {
+    granted: Boolean(res.granted) || videoGranted || audioGranted || allFilesAccess,
+    videoGranted,
+    audioGranted,
+    allFilesAccess,
+    partialVideoAccess: Boolean(res.partialVideoAccess),
+    sdkInt: res.sdkInt ?? 0,
+    videos: convertNativeItems(res.videos),
+    audios: convertNativeItems(res.audios),
+    totalAudioOnDevice: res.totalAudioOnDevice ?? res.audios?.length ?? 0,
+  };
+}
+
+export async function getNativeMediaStatus(): Promise<NativePermissionStatus | null> {
   if (!isNativeAndroidApp()) return null;
   try {
-    return await invokeNativePlugin<NativePermissionResult>('checkPermissions', {});
+    const res = await invokeNativePlugin<NativePermissionStatus>('getMediaStatus', {});
+    if (!res) return null;
+    const videoGranted = Boolean(res.videoGranted);
+    const audioGranted = Boolean(res.audioGranted);
+    const allFilesAccess = Boolean(res.allFilesAccess);
+    return {
+      granted: Boolean(res.granted) || videoGranted || audioGranted || allFilesAccess,
+      videoGranted,
+      audioGranted,
+      allFilesAccess,
+      partialVideoAccess: Boolean(res.partialVideoAccess),
+      sdkInt: res.sdkInt ?? 0,
+    };
   } catch {
     return null;
   }
@@ -137,14 +183,7 @@ export async function requestAndSyncNativeMedia(
       includeAudio,
     });
     if (!res) return null;
-    return {
-      granted: Boolean(res.granted),
-      videoGranted: Boolean(res.videoGranted),
-      audioGranted: Boolean(res.audioGranted),
-      videos: convertNativeItems(res.videos),
-      audios: convertNativeItems(res.audios),
-      totalAudioOnDevice: res.totalAudioOnDevice ?? res.audios?.length ?? 0,
-    };
+    return toSyncResult(res);
   } catch {
     return null;
   }
@@ -159,15 +198,28 @@ export async function syncNativeMediaSilent(
       includeAudio,
     });
     if (!res) return null;
-    return {
-      granted: Boolean(res.granted),
-      videoGranted: Boolean(res.videoGranted),
-      audioGranted: Boolean(res.audioGranted),
-      videos: convertNativeItems(res.videos),
-      audios: convertNativeItems(res.audios),
-      totalAudioOnDevice: res.totalAudioOnDevice ?? res.audios?.length ?? 0,
-    };
+    return toSyncResult(res);
   } catch {
     return null;
+  }
+}
+
+export async function openNativeAllFilesAccess(): Promise<boolean> {
+  if (!isNativeAndroidApp()) return false;
+  try {
+    const res = await invokeNativePlugin<{ opened: boolean }>('openAllFilesAccessSettings', {});
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function openNativeAppSettings(): Promise<boolean> {
+  if (!isNativeAndroidApp()) return false;
+  try {
+    const res = await invokeNativePlugin<{ opened: boolean }>('openAppSettings', {});
+    return Boolean(res?.opened);
+  } catch {
+    return false;
   }
 }
